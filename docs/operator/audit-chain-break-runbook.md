@@ -697,7 +697,17 @@ after the break is not notarised: decide soon.
    one the restore writes into (the database's or a key file's directory), an empty
    `--anchor-dir`, or an empty configured directory while the archive's trail records
    `system.audit_anchor_publication_enabled` (or, after a retention purge removed that event, its
-   signed retention anchor carries the event's id; since 2026-12-26), refuses; files
+   signed retention anchor carries the event's id; since 2026-12-26), refuses. So does, since
+   2027-01-01 and with no `--allow-rollback` override, a configured directory that holds files of
+   which none is signed under the archive's checkpoint key version while the archive shows
+   publication was on (`none of the N files in the anchor directory ... is signed under this
+   archive's checkpoint key`): the server would read that directory `BROKEN` at its first start.
+   Move those files out of the anchor directory and keep them as evidence, then copy this
+   deployment's anchor files back (or mount the directory that holds them) and run the restore
+   again. Two cases are not refused, as the server reads them `not_proven`: an archive whose seal
+   record fails its signature (the restore's own verification refuses it with that reason), and
+   an archive taken right after `rotate-kek` whose directory still holds only anchors under the
+   replaced key (before the first anchor under the new key was published). Otherwise files
    under another key version or that do not parse are listed and not counted, except that a file
    under another key version whose head id is past the archive's newest event refuses as
    INDETERMINATE (the archive may be a rollback across a key change; since 2026-12-26). If you
@@ -797,8 +807,16 @@ after the break is not notarised: decide soon.
      the witness does; if its head is gone, the plan refuses until you name it and says which
      file certifies it. The plan prints `anchors read from:` and, per directory, how many files
      authenticate, how many are from before an earlier accepted loss, how many are signed under
-     another key version, and which entries are not anchors and why: these are notes, never a
-     refusal. A directory that is missing or unreadable, or a file in it that cannot be read,
+     another key version, and which entries are not anchors and why: these are notes, not a
+     refusal on their own. Since 2027-01-01 the command refuses, before `--confirm` is read, a
+     configured directory that holds files of which none is signed under the current checkpoint
+     key version while the trail records the publication marker (`none of the N files in the
+     anchor directory ... is signed under this database's checkpoint key`): a seal would publish a
+     fresh anchor into that directory and hide that its anchors were replaced. Move those files out
+     of the anchor directory and keep them as evidence, copy this deployment's anchor files back,
+     then run the command again. A seal record that fails its signature is refused with that
+     reason instead, and the window right after a key change (only anchors under the replaced key,
+     none under the new key recorded yet) is not refused. A directory that is missing or unreadable, or a file in it that cannot be read,
      refuses, naming the path. A file that claims the current key version but authenticates
      under no seal list the database holds refuses as a rollback (or an altered file). The
      command never writes there: after `--confirm` it prints `export a fresh anchor into <dir>

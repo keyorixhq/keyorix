@@ -364,7 +364,10 @@ publishes the newest checkpoint. Until then a server on the new key reads `not_p
 are signed under the key version ... the completed key transition replaced"). Since
 2026-12-26 that exception covers only the replaced key version: a directory whose files all
 fail to authenticate under the current key, with none under the replaced version, reads
-`BROKEN` once publication has been on (ADR-127 §5.4, B4 note).
+`BROKEN` once publication has been on (ADR-127 §5.4, B4 note). Since 2027-01-01 `admin restore`
+and `admin audit accept-loss` apply the same rule offline: inside that window they proceed;
+after the first anchor under the new key was recorded, a configured directory holding only
+anchors under the replaced key is refused.
 
 - Online, `keyorix audit verify` reads `VALID` straight after an honest rotation. Check it:
 

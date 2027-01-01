@@ -28,6 +28,9 @@
 #      installed and no row committed, a re-run is refused until `admin restore
 #      --recover` rolls it back, then --overwrite-existing or a recreated empty
 #      database lets it complete, and the SQLite source file is untouched by restore.
+#   6. refusals: non-empty target, wrong master password, a target holding other keys, and a
+#      POPULATED target against plain and `--overwrite-existing` restores (rows and the sha256 of
+#      every key file unchanged), then `--overwrite-existing` on an empty target completes.
 #
 # Usage (needs a PostgreSQL the script may fill: two EMPTY databases, URLs in files so
 # the password never travels on a command line):
@@ -61,25 +64,10 @@ MC="$DRILL_DIR/bin/migratecheck"
 (cd "$DRILL_REPO_ROOT" && GOWORK=off go build -o "$MC" scripts/migrate/migratecheck/main.go) \
     || fail "migratecheck build failed"
 
-# totp_fresh <secret>: a code that differs from the last one consumed FOR THIS SECRET (anti-replay is
-# per account, and the migrated database carries the last-used step, so a login on the target inside
-# the 30 s step of the last login on the source is correctly refused). scripts/drills/lib.sh keeps one
-# "last code" for the whole run, which is not enough with two accounts; this replaces it.
-totp_fresh() {
-    local secret="$1" f code last
-    f="$DRILL_DIR/.last-totp.$(printf '%s' "$secret" | shasum | cut -c1-12)"
-    for _ in $(seq 1 40); do
-        code="$(totp "$secret")"
-        last="$(cat "$f" 2>/dev/null || true)"
-        if [ "$code" != "$last" ]; then
-            printf '%s' "$code" >"$f"
-            echo "$code"
-            return 0
-        fi
-        sleep 1
-    done
-    fail "could not get a fresh TOTP code"
-}
+# totp_fresh comes from scripts/drills/lib.sh, which keeps the last consumed code per secret (anti-replay
+# is per account, and the migrated database carries the last-used step, so a login on the target inside
+# the 30 s step of the last login on the source is correctly refused). This script used to carry its own
+# per-secret copy because lib.sh once kept a single "last code"; selftest.sh guards against both.
 
 # on_sqlite / on_pg: the lib helpers pick the backend from DRILL_BACKEND.
 on_sqlite() { DRILL_BACKEND=sqlite; }
@@ -736,7 +724,79 @@ overwrite_empty_leg() {
     mc "$inst" reset-pg >/dev/null || true
 }
 
+# keys_sha <inst>: "<sha256>  <name>" for every file in the instance's keys/ (journal included), in
+# glob order, so two listings of an untouched directory are identical. dek.lock is the key directory's
+# empty lock file, created by any restore attempt, refused or not; it is not a key file.
+keys_sha() {
+    local f
+    for f in "$DRILL_DIR/$1/keys"/* "$DRILL_DIR/$1/keys"/.keyorix-restore-journal.json; do
+        [ -e "$f" ] && [ "$(basename "$f")" != "dek.lock" ] \
+            && printf '%s  %s\n' "$(shasum -a 256 "$f" | awk '{print $1}')" "$(basename "$f")"
+    done
+    return 0
+}
+
+# populated_target_legs: database B holds a complete migration; every restore below must be REFUSED
+# and leave B's rows and the restoring instance's key files byte-identical (sha256 before/after):
+#   - a plain restore from an instance with NO keys (the archive's keys must not be installed),
+#   - a plain restore from an instance holding ITS OWN, different key set (must not be replaced),
+#   - `--overwrite-existing` alone from both (it is the re-run flag for an interrupted restore; on a
+#     target that holds rows it also needs --replace-existing-data, which is deliberately not passed).
+populated_target_legs() {
+    local pop=pop-loaded other=pop-otherkeys empty=pop-nokeys
+    local log flags keys_before
+    step "populated target: plain and --overwrite-existing restores refused; rows and key files unchanged (sha256)"
+    on_pg "$MIGRATE_PG_DSN_FILE2"
+
+    # an instance with its OWN key set: `encryption init` on an empty B, then B emptied again
+    pg_target "$other" "$(drill_port 36)" "$MIGRATE_PG_DSN_FILE2"
+    (umask 077 && mkdir -p "$DRILL_DIR/$other/keys") && chmod 700 "$DRILL_DIR/$other/keys"
+    mc "$other" reset-pg >/dev/null || fail "reset-pg before the populated-target legs"
+    inst_admin "$other" encryption init >/dev/null 2>&1 || fail "setup: encryption init on the other-keys instance failed"
+    mc "$other" reset-pg >/dev/null || fail "reset-pg after encryption init"
+
+    # populate B with the archive through a third instance (it now holds the archive's keys)
+    pg_target "$pop" "$(drill_port 37)" "$MIGRATE_PG_DSN_FILE2"
+    inst_admin "$pop" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$DRILL_DIR/pop-load.log" 2>&1 \
+        || { cat "$DRILL_DIR/pop-load.log" >&2; fail "setup: restore into B failed"; }
+    mc "$pop" table-sums >"$DRILL_DIR/pop-before.sums" || fail "table-sums on the populated target"
+    ok "setup: B holds a complete migration ($(jq -s 'map(select(.table!="__audit_max_id")) | map(.count) | add' "$DRILL_DIR/pop-before.sums") rows)"
+
+    pg_target "$empty" "$(drill_port 38)" "$MIGRATE_PG_DSN_FILE2"
+    mkdir -p "$DRILL_DIR/$empty/keys"
+
+    local inst
+    for inst in "$empty" "$other" "$pop"; do
+        for flags in "" "--overwrite-existing"; do
+            keys_before="$(keys_sha "$inst")"
+            log="$DRILL_DIR/refuse-populated-$inst${flags:+-ow}.log"
+            # shellcheck disable=SC2086 # $flags is empty or one fixed flag
+            if inst_admin "$inst" restore --keep-credentials --input "$EXT/backup.tar.gz" $flags >"$log" 2>&1; then
+                fail "restore ${flags:-(plain)} over a POPULATED target was accepted (instance $inst)"
+            fi
+            if [ -n "$flags" ]; then
+                grep -q -- '--replace-existing-data' "$log" \
+                    || { cat "$log" >&2; fail "the --overwrite-existing refusal does not name --replace-existing-data"; }
+            fi
+            mc "$pop" table-sums >"$DRILL_DIR/pop-after.sums" || fail "table-sums after the refusal"
+            cmp -s "$DRILL_DIR/pop-before.sums" "$DRILL_DIR/pop-after.sums" \
+                || fail "populated target changed: restore ${flags:-(plain)} from $inst"
+            [ "$keys_before" = "$(keys_sha "$inst")" ] \
+                || fail "key files of $inst changed: restore ${flags:-(plain)} refused but touched keys/"
+            [ ! -e "$DRILL_DIR/$inst/keys/.keyorix-restore-journal.json" ] \
+                || fail "a refused restore left a restore journal ($inst ${flags:-plain})"
+            echo "    $inst ${flags:-plain}: refused: $(grep -m1 -iE 'populated|not empty|already|refuses' "$log" | cut -c1-170)"
+            echo "    $inst ${flags:-plain}: keys/ sha256 before == after: [$(echo "$keys_before" | awk '{printf "%s:%s ", $2, substr($1,1,12)}')]"
+        done
+    done
+    [ "$(shasum -a 256 "$DRILL_DIR/$SRC/keyorix.db" | awk '{print $1}')" = "$SRC_DB_SHA" ] \
+        || fail "the SQLite source changed during the populated-target legs"
+    ok "populated target: 6 refusals (3 instances x plain/--overwrite-existing); every table of B and every key file unchanged"
+    mc "$pop" reset-pg >/dev/null || true
+}
+
 refusal_legs
+populated_target_legs
 overwrite_empty_leg
 
 step "rollback = do nothing to the SQLite source"
