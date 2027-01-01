@@ -667,7 +667,8 @@ log "J5: ESO webhook sync OK"
 # five releases while it does.
 log "J7: removing the J1-J6 namespaces to free the cluster"
 for ns in "${NS_PREFIX}-j6" "${NS_PREFIX}-j1" "${NS_PREFIX}-j2" "${NS_PREFIX}-j3" "${NS_PREFIX}-j3-target" "${NS_PREFIX}-j4" "${NS_PREFIX}-j5" "${NS_PREFIX}-j5-target" "${NS_PREFIX}-eso"; do
-    kubectl delete namespace "$ns" --wait=true --ignore-not-found >/dev/null 2>&1 || true
+    kubectl delete namespace "$ns" --wait=true --timeout=180s --ignore-not-found >/dev/null \
+        || log "J7: namespace $ns not removed (continuing)"
 done
 j7_run
 
