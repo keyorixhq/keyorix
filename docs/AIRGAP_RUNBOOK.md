@@ -317,8 +317,8 @@ step runs on the isolated host unless it says "connected host".
 
 The upgrade and the restore into a fresh target were run with v0.97.0 and `main` binaries on
 SQLite and PostgreSQL by `scripts/drills/upgrade.sh` (2026-12-26, passed). The offline signature
-step was not run on a published release for this text: no release after v0.97.0 has been
-published, and v0.97.0 carries no bundle.
+step was not run on a published release for this text: it needs a release that carries
+`checksums.txt.sigstore.json`, and v0.97.0 carries no bundle.
 
 ## Automated end-to-end drill
 

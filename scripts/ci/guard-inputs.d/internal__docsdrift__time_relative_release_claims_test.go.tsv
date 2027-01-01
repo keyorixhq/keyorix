@@ -1,0 +1,1 @@
+internal/docsdrift/time_relative_release_claims_test.go	README.md,docs/**/*.md,!**	PILOT-DOCS-CLAIMS-1: time-relative release phrasing ("the current latest release", "the newest tag, vX", "in no release yet") scan of README.md and docs/ Markdown; nothing else is read

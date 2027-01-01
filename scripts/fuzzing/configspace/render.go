@@ -62,6 +62,9 @@ func LoadTemplate(dir string) (*Template, error) {
 	return &Template{Dir: dir, Doc: doc, Passphrase: strings.TrimRight(string(pw), "\r\n")}, nil
 }
 
+// pickPort is freePort; a test replaces it to control the ports a case gets.
+var pickPort = freePort
+
 func freePort() int {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -161,7 +164,17 @@ func (c *Case) Materialize(m *Model, t *Template, root string, light bool) error
 			return err
 		}
 	}
-	c.Ports = [2]int{freePort(), freePort()}
+	return c.render(m, t)
+}
+
+// Repick renders the case again with two new ports, in the directory Materialize
+// already filled: RunProcRetry's answer to a port taken between pick and bind.
+func (c *Case) Repick(m *Model, t *Template) error { return c.render(m, t) }
+
+// render picks the case's two ports and writes the rendered keyorix.yaml (and the
+// fixtures) into c.Dir. It is repeatable: every call starts again from the template.
+func (c *Case) render(m *Model, t *Template) error {
+	c.Ports = [2]int{pickPort(), pickPort()}
 	c.Canaries = map[string]string{}
 	c.Startable = true
 	c.Doc = deepCopy(t.Doc).(map[string]any)

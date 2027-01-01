@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -40,6 +42,33 @@ func baseEnv(dir string) []string {
 	return env
 }
 
+// pickPort is freePort; a test replaces it to occupy the picked port before the
+// child binds it.
+var pickPort = freePort
+
+// maxBootAttempts bounds how often startServer boots the server on a new port
+// after the child lost the pick-then-bind race.
+const maxBootAttempts = 3
+
+// errAddrInUse marks a boot whose child exited because its port was already
+// taken: the only failure startServer retries.
+var errAddrInUse = errors.New("server lost the port pick-then-bind race")
+
+// bindFailureMarkers are the listen errors the child's own log carries when
+// its port was taken: net.Listen's EADDRINUSE text on unix, WSAEADDRINUSE on
+// Windows (same list as scripts/e2e/harness/early_exit.go).
+var bindFailureMarkers = []string{"address already in use", "Only one usage of each socket address"}
+
+func logShowsBindRace(log []byte) bool {
+	s := string(log)
+	for _, m := range bindFailureMarkers {
+		if strings.Contains(s, m) {
+			return true
+		}
+	}
+	return false
+}
+
 func freePort() (string, error) {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -71,8 +100,26 @@ type Instance struct {
 	done    chan struct{}
 }
 
+// startServer boots the server on a freshly picked port. The port is free when
+// picked and released before the child binds it, so another process can take it
+// in between: when the child exits and its own log says the address was in use,
+// it boots again on a new port, at most maxBootAttempts times in all. Any other
+// failure (a config refusal, a crash, a health timeout) is returned at once.
 func startServer(binary, dir string, withBootstrap bool) (*Instance, error) {
-	port, err := freePort()
+	var err error
+	for attempt := 1; attempt <= maxBootAttempts; attempt++ {
+		var in *Instance
+		in, err = startServerOnce(binary, dir, withBootstrap)
+		if err == nil || !errors.Is(err, errAddrInUse) {
+			return in, err
+		}
+		fmt.Fprintf(os.Stderr, "sdkdiff: boot attempt %d/%d: %v; retrying on a new port\n", attempt, maxBootAttempts, err)
+	}
+	return nil, fmt.Errorf("after %d boot attempts: %w", maxBootAttempts, err)
+}
+
+func startServerOnce(binary, dir string, withBootstrap bool) (*Instance, error) {
+	port, err := pickPort()
 	if err != nil {
 		return nil, err
 	}
@@ -98,14 +145,33 @@ func startServer(binary, dir string, withBootstrap bool) (*Instance, error) {
 		in.Stop()
 		return nil, err
 	}
+	// A health probe that hangs on a port some other process holds must not hide
+	// the child's exit: cancel it the moment the child is gone.
+	probeCtx, stopProbe := context.WithCancel(context.Background())
+	defer stopProbe()
+	go func() {
+		select {
+		case <-in.done:
+			stopProbe()
+		case <-probeCtx.Done():
+		}
+	}()
 	deadline := time.Now().Add(40 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
 		case <-in.done:
+			if log, rerr := os.ReadFile(filepath.Join(dir, "server.log")); rerr == nil && logShowsBindRace(log) { // #nosec G304 -- tool-owned temp dir
+				return nil, fmt.Errorf("%w (port %s); see %s/server.log", errAddrInUse, port, dir)
+			}
 			return nil, fmt.Errorf("server exited early; see %s/server.log", dir)
 		default:
 		}
-		resp, err := loopbackClient.Get(in.BaseURL + "/health") // #nosec G107 -- BaseURL checked by validateLoopbackURL above
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, in.BaseURL+"/health", nil) // #nosec G107 -- BaseURL checked by validateLoopbackURL above
+		if err != nil {
+			in.Stop()
+			return nil, err
+		}
+		resp, err := loopbackClient.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == 200 {
