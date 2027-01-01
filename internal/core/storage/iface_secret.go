@@ -227,10 +227,14 @@ type SecretStore interface {
 	GetLatestSecretVersion(ctx context.Context, secretID uint) (*models.SecretVersion, error)
 	// PruneSecretVersions hard-deletes every version of secretID except the keep
 	// newest (by version_number), with the rows that reference a removed version
-	// (the version-keyed purge cascades), and returns how many versions it removed.
-	// keep below 1 is refused: the current version is never removed. Irreversible;
-	// callers run it inside the transaction that writes its audit row.
-	PruneSecretVersions(ctx context.Context, secretID uint, keep int) (removed int64, err error)
+	// (the version-keyed purge cascades), and returns how many versions it removed and
+	// the version_number of the oldest version it kept (the cutoff it deleted below;
+	// with keep 1 the current version, read by the same statement that decides the
+	// removal, so a rotation committing meanwhile cannot make a caller report another
+	// version). 0 when the secret has no version. keep below 1 is refused: the
+	// current version is never removed. Irreversible; callers run it inside the
+	// transaction that writes its audit row.
+	PruneSecretVersions(ctx context.Context, secretID uint, keep int) (removed int64, oldestKept int, err error)
 	// SetSecretCertNotAfter caches a certificate-typed secret's parsed leaf expiry
 	// (ADR-056), a targeted column update with no other side effects.
 	SetSecretCertNotAfter(ctx context.Context, secretID uint, notAfter *time.Time) error
