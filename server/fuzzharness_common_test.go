@@ -120,6 +120,9 @@ func (s *soakServer) tryHealthy(timeout time.Duration) bool {
 	client := &http.Client{Timeout: 2 * time.Second}
 	begin := time.Now()
 	for time.Since(begin) < timeout {
+		if s.restartOnBindFailure() {
+			continue
+		}
 		select {
 		case <-s.exited:
 			return false
@@ -128,6 +131,7 @@ func (s *soakServer) tryHealthy(timeout time.Duration) bool {
 		if resp, err := client.Get(s.baseURL() + "/health"); err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
+				s.bindRetries = 0
 				return true
 			}
 		}
