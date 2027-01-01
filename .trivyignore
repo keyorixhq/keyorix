@@ -14,7 +14,7 @@
 # default" already exists and is precise about binding type: the helm-chart job's "ADR-076:
 # all 4 scope paths" step (.github/workflows/ci.yml) asserts no ClusterRoleBinding renders
 # under default values.
-KSV-0041 exp:2027-07-01
+KSV-0041 exp:2027-01-01
 
 # Same false positive, same root cause, on the OTHER copy of this ClusterRole's rules:
 # operator/config/rbac/role.yaml is controller-gen's generated reference manifest (`make
@@ -23,10 +23,10 @@ KSV-0041 exp:2027-07-01
 # markers actually declare -- see deploy/helm/keyorix-operator/templates/rbac.yaml's own
 # comment. It has no RoleBinding/ClusterRoleBinding/ServiceAccount/kustomization.yaml
 # anywhere in operator/config/, so it is never deployed or bound on its own.
-KSV-0041 exp:2027-07-01
+KSV-0041 exp:2027-01-01
 
 # KSV-0125 ("image from an untrusted registry") flags ghcr.io/keyorixhq/keyorix-operator --
 # this project's own published image, from its own GitHub Container Registry namespace.
 # Trivy's built-in trusted-registry policy only recognizes a small default allowlist of
 # well-known public registries and has no way to know this one belongs to this project.
-KSV-0125 exp:2027-07-01
+KSV-0125 exp:2027-01-01
