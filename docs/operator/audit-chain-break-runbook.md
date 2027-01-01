@@ -593,6 +593,17 @@ it is a key mismatch, not a lost row.
 A server older than that release reports the chain broken (`docs/CONFIGURATION.md`,
 `audit_checkpoints`). Do not downgrade after a purge; upgrade the verifier.
 
+The same holds during a rolling upgrade of several replicas on PostgreSQL. With
+`audit.anchor_publication.dir` set, every retention purge on the new binary that reaches into the
+chained rows writes the `v4p` anchor (`internal/core/audit_retention.go`,
+`internal/core/audit_retention_anchor.go`), which a replica still on the previous release cannot
+parse: that replica reads the chain as BROKEN. **Do not run an audit purge
+(`POST /api/v1/admin/jobs/purge-audit-logs`) until every replica runs the new release.** Nothing
+schedules the purge, so no setting needs to change. The PostgreSQL layout trigger
+(`internal/storage/store/audit_retention_anchor_trigger.go`) refuses an older binary's v2 write over
+a `v4` value, but it checks only the tag and is not a substitute for waiting; the wording and the
+limits are in this release's upgrade note on published audit anchors.
+
 **e. A restored older state.** `admin restore` refuses an archive behind the host's
 `.audit-highwater-witness` file, the destination database, or the newest anchor in the configured
 `audit.anchor_publication.dir` or a directory passed with `--anchor-dir`, unless `--allow-rollback` is given, and then records an
