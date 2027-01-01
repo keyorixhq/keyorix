@@ -966,15 +966,6 @@ func (h *AuthHandler) releaseCredentialSlotOnPanic(r *http.Request, att *credent
 	}
 }
 
-// accountBlockedCode is the stable error label (the envelope's "error" field) of a
-// ChangePassword refused because the caller's account became suspended, inactive or
-// deleted during the change (core.ErrUserAccountStateConflict). Clients branch on
-// it, never on the message.
-const (
-	accountBlockedCode    = "AccountBlocked"
-	accountBlockedMessage = "account is suspended or inactive; the password was not changed"
-)
-
 type changePasswordRequestBody struct {
 	CurrentPassword string `json:"current_password"`
 	NewPassword     string `json:"new_password"`
