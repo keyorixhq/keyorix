@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -287,4 +288,26 @@ func TestGCPEngine_Control_NoSizeCapInflatesGzipBomb(t *testing.T) {
 	cred, _, err := gcpDynNoSizeCapEngine(t, srv.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
 	require.NoError(t, err, "without the response cap the client must inflate the whole bomb")
 	assert.GreaterOrEqual(t, len(cred.Fields["access_token"]), 24<<20)
+}
+
+// Control for TestGCPEngine_HardenedClient_TimesOutOnSilentPeer: with the client timeout removed
+// the same silent peer holds the Issue until the caller's own deadline.
+func TestGCPEngine_Control_NoTimeoutHangsOnSilentPeer(t *testing.T) {
+	old := gcpHTTPTimeout
+	gcpHTTPTimeout = 0
+	defer func() { gcpHTTPTimeout = old }()
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(&gcpFakeIAMCredentials{reply: func(http.ResponseWriter) { <-release }})
+	defer srv.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, _, err := gcpDynTestEngine(srv.URL).Issue(ctx, gcpDynTestConfig, "", time.Hour)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, context.DeadlineExceeded), "only the caller's deadline ends the call: %v", err)
+	assert.GreaterOrEqual(t, time.Since(start), 650*time.Millisecond)
 }
