@@ -61,7 +61,7 @@ describe('audit event label parity', () => {
         const missing = [...emitted.keys()].filter((a) => !EVENT_LABELS[a] && !(a in unlabelled));
         expect(
             missing.map((a) => `${a} (${emitted.get(a)?.join(', ')})`),
-            'add a label in web/src/utils/eventLabels.ts, or an entry with a reason in web/scripts/audit-intentionally-unlabelled.mjs'
+            'add a label in the matching per-group module under web/src/utils/eventLabels/, or an entry with a reason in web/scripts/audit-intentionally-unlabelled.mjs'
         ).toEqual([]);
     });
 
