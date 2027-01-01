@@ -40,6 +40,9 @@ func buildCLI(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "keyorix")
 	cmd := exec.Command("go", "build", "-o", bin, "..")
+	// cli/ is its own module and is never part of the root go.work (the Makefile and CI build it
+	// with GOWORK=off); without this the build fails wherever go.work is discovered.
+	cmd.Env = append(os.Environ(), "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
