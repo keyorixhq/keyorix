@@ -1,0 +1,1 @@
+TestNoNaivePastTenseConcat	cli/cmd	#0000	scans every non-test file in cli/cmd, so an unrelated PR that adds a `verb + "d"` site fails it; report-only until its first green nightly on main
