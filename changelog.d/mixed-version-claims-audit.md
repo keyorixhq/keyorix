@@ -1,0 +1,2 @@
+### Changed
+- **`docs/UPGRADING.md` §7 (rollback) now states the schema epoch and DEK rotation protocol `main` really has.** It said epoch 17 and protocol 4; the code is epoch 21 (floor still 16) and protocol 5. The "before you roll back" checklist also no longer says a running replica "does not re-check the floor": a running server re-reads it (§6zzzzze) but stops only when the floor is above its own epoch, so a replica of the release you are rolling back from keeps writing until you stop it.
