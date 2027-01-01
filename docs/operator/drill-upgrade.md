@@ -304,7 +304,11 @@ Sigstore trust root was not reachable from the machine used. Run it from a conne
 [verifying-releases.md](verifying-releases.md) step 1; until then treat these assets as
 checked for integrity and for what the certificate claims, not for who signed.
 
-To repeat it (the drill needs the scripts of a checkout of main, which no tag contains):
+To repeat it (the drill needs the scripts of a checkout of main, which no tag contains).
+Both tags below are v0.97.0 or earlier, so they have no `checksums.txt.sigstore.json` and the
+`.sig`/`.pem` pair is their only signature. For a tag after v0.97.0 add
+`checksums.txt.sigstore.json` to the `for f in` list and also run the bundle check of
+[verifying-releases.md](verifying-releases.md) step 1 (`cosign verify-blob --new-bundle-format --bundle`):
 
 ```sh
 TAG=v0.97.0; OLD=v0.96.3; P=darwin_arm64; B=https://github.com/keyorixhq/keyorix/releases/download
