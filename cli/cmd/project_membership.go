@@ -10,15 +10,12 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -353,34 +350,14 @@ func membershipRequest(ctx context.Context, client *apiclient.ClientWithResponse
 	if !ok {
 		return 0, nil, fmt.Errorf("internal error: unexpected API client type %T", client.ClientInterface)
 	}
-	var rd io.Reader
+	var raw []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return 0, nil, err
-		}
-		rd = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.Server, "/")+path, rd)
-	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for _, edit := range c.RequestEditors {
-		if err := edit(ctx, req); err != nil {
+		var err error
+		if raw, err = json.Marshal(body); err != nil {
 			return 0, nil, err
 		}
 	}
-	resp, err := c.Client.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	return resp.StatusCode, raw, err
+	return c.DoRaw(ctx, method, path, raw)
 }
 
 func fetchProjectMemberships(ctx context.Context, client *apiclient.ClientWithResponses, projectID int, stale bool) ([]projectMembership, error) {
