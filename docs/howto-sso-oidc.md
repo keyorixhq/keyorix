@@ -220,9 +220,10 @@ Run against a provider with `group_sync: true`, `groups_claim: groups`,
   `an internal error occurred` text (server log: `account suspended`). The same request
   for an account of a provider without `scim_offboarding` answered `404`.
 
-Not run: a real SCIM client (Entra ID or Okta provisioning), SCIM `DELETE`, and the
-revocation of step-up grants and personal access tokens on deactivation, which
-[CONFIGURATION.md](CONFIGURATION.md) describes and this walk did not exercise.
+Not run here: a real SCIM client (Entra ID or Okta provisioning). SCIM `PUT` and `DELETE`,
+re-activation, and what happens to every credential the user held (sessions, PAT, step-up
+grant, shares, an open audit stream, machine tokens) are in
+[the SCIM offboarding walk](howto-scim-offboarding-walk.md).
 
 ## Troubleshooting
 
