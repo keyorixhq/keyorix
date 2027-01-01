@@ -151,7 +151,9 @@ func (p *CSRFProtection) load(ctx context.Context, l *csrfRingLoad) {
 	switch {
 	case err == nil && ring != nil:
 		p.ring.Store(ring)
-	case ctx.Err() != nil:
+	case ctx.Err() != nil || !time.Now().Before(l.deadline):
+		// The context's timer can lag the waiters' own at the same instant, so the
+		// deadline itself decides too: a read that returns past it is a hang.
 		p.hungAt, p.everHung = time.Now(), true
 	}
 	p.loading = nil
