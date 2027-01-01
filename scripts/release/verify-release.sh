@@ -21,7 +21,9 @@
 # What a release is supposed to contain is taken from .github/workflows/release.yml
 # and docker-publish.yml (see docs/operator/verifying-releases.md for the table):
 #   * GitHub Release: 14 binaries, 15 CycloneDX SBOMs, checksums.txt (+ .sig/.pem,
-#     keyless cosign signature by release.yml), SLSA provenance of the 14 binaries.
+#     keyless cosign signature by release.yml, and from the release after v0.97.0 the
+#     Sigstore bundle checksums.txt.sigstore.json of the same signing run), SLSA
+#     provenance of the 14 binaries.
 #   * 6 images: keyorix-server, keyorix-server:<v>-airgap, keyorix-k8s-sync,
 #     keyorix-operator, keyorix-mcp, keyorix-web, each tagged <v> and sha-<7>,
 #     cosign-signed by docker-publish.yml, with BuildKit SBOM + provenance
@@ -47,6 +49,9 @@ REPO=keyorixhq/keyorix
 REGISTRY=ghcr.io/keyorixhq
 GH_API=https://api.github.com
 ISSUER=https://token.actions.githubusercontent.com
+# Sigstore bundle over checksums.txt (release.yml, cosign sign-blob --new-bundle-format --bundle); first
+# published after v0.97.0, so a release without it is a pre-bundle release, not an incomplete one
+BUNDLE=checksums.txt.sigstore.json
 ASSETS_DIR=""
 # private copies (mode 600, inside the 700 $WORK) of checksums.txt and its .sig/.pem, made once by
 # check_checksums/check_signature: every later read, and cosign itself, uses these, never the assets dir
@@ -64,6 +69,7 @@ CHECK_BLOCKERS=0
 ALLOW_SKIP=0
 COMMIT=""
 COSIGN_ARGS=""
+TRUSTED_ROOT="" # --trusted-root: Sigstore trusted root for the bundle check (cosign --trusted-root)
 SELF_TEST=0
 TAG=""
 CURL_TIMEOUT=${KVR_CURL_TIMEOUT:-900} # per request; the binaries are tens of MB each
@@ -106,9 +112,15 @@ Options:
   --skip-images         do not check images
   --skip-charts         do not check Helm charts
   --cosign-args "..."   extra arguments for every cosign call (see the operator
-                        guide; note that neither "--offline" nor
-                        "--insecure-ignore-tlog=true" makes checksums.txt
-                        verifiable without network today)
+                        guide; neither "--offline" nor "--insecure-ignore-tlog=true"
+                        makes the .sig/.pem check of checksums.txt work without
+                        network: the .sig/.pem pair carries no Rekor proof)
+  --trusted-root FILE   Sigstore trusted_root.json for the bundle check
+                        (release.signature.bundle, cosign verify-blob --bundle
+                        checksums.txt.sigstore.json --trusted-root FILE), so cosign
+                        does not fetch the trust root itself. The bundle holds the
+                        Rekor proof; releases up to v0.97.0 have no bundle, so for
+                        them this check is a SKIP
   --no-cosign|--no-gh   behave as if the tool were not installed
   --check-blockers      maintainers, before tagging: also run the release gate
                         (open "release-blocker" issues are a FAIL; see below)
@@ -300,7 +312,7 @@ reg_discover() {
       ch=$(grep -i '^www-authenticate:' "$hdr" | tail -n 1)
       REG_REALM=$(printf '%s\n' "$ch" | sed -n 's/.*[Rr]ealm="\([^"]*\)".*/\1/p')
       REG_SERVICE=$(printf '%s\n' "$ch" | sed -n 's/.*[Ss]ervice="\([^"]*\)".*/\1/p')
-      if printf '%s\n' "$ch" | grep -qi 'bearer' && [ -n "$REG_REALM" ]; then
+      if grep -qi 'bearer' <<<"$ch" && [ -n "$REG_REALM" ]; then
         REG_MODE=bearer
       else
         REG_MODE=basic
@@ -379,7 +391,9 @@ gen_expected() {
   sort -o "$WORK/exp.bins" "$WORK/exp.bins"
   { sed 's/$/_sbom.cdx.json/' "$WORK/exp.bins"; echo keyorix-server_frontend_sbom.cdx.json; } | sort >"$WORK/exp.sboms"
   sort -m "$WORK/exp.bins" "$WORK/exp.sboms" >"$WORK/exp.files"
-  { cat "$WORK/exp.files"; printf '%s\n' checksums.txt checksums.txt.sig checksums.txt.pem; } | sort >"$WORK/exp.assets"
+  # checksums.txt.sigstore.json is written by the same cosign sign-blob run as .sig/.pem (--bundle,
+  # release.yml), after checksums.txt, so checksums.txt cannot list it
+  { cat "$WORK/exp.files"; printf '%s\n' checksums.txt checksums.txt.sig checksums.txt.pem "$BUNDLE"; } | sort >"$WORK/exp.assets"
 }
 
 # name|repo|tag suffix|platforms (docker-publish.yml: 6 jobs, 5 repositories)
@@ -484,22 +498,32 @@ check_release_assets() {
     # the user's directory is the set of files they chose to transfer: with --skip-binaries
     # the 14 binaries are not required there (#4269). A binary that IS present stays
     # allowed, an unknown name stays "unexpected". The GitHub Release listing (no
-    # --assets-dir) is still held to all 32: the release itself must be complete.
+    # --assets-dir) is still held to all 33 (32 before the bundle): the release itself must be complete.
     comm -23 "$WORK/missing.assets" "$WORK/exp.bins" >"$WORK/missing.assets.new"
     mv "$WORK/missing.assets.new" "$WORK/missing.assets"
     skipped_bins=1
   fi
+  local prebundle=0
+  if grep -qxF "$BUNDLE" "$WORK/missing.assets"; then
+    # v0.97.0 and earlier: 32 assets, no bundle. Not a FAIL here; release.signature.bundle says SKIP
+    grep -vxF "$BUNDLE" "$WORK/missing.assets" >"$WORK/missing.assets.new"
+    mv "$WORK/missing.assets.new" "$WORK/missing.assets"
+    prebundle=1
+  fi
+  local n_exp bundle_note=", .sigstore.json"
+  n_exp=$(($(wc -l <"$WORK/exp.assets" | tr -d ' ') - prebundle))
+  [ "$prebundle" = 1 ] && bundle_note="; no $BUNDLE: a release made before the bundle (v0.97.0 and earlier), see release.signature.bundle"
   if [ -s "$WORK/missing.assets" ] || [ -s "$WORK/extra.assets" ]; then
-    fail $id "$(wc -l <"$WORK/missing.assets" | tr -d ' ') missing, $(wc -l <"$WORK/extra.assets" | tr -d ' ') unexpected of $(wc -l <"$WORK/exp.assets" | tr -d ' ')$([ "$skipped_bins" = 1 ] && echo ' (14 binaries not required with --skip-binaries)') expected assets"
+    fail $id "$(wc -l <"$WORK/missing.assets" | tr -d ' ') missing, $(wc -l <"$WORK/extra.assets" | tr -d ' ') unexpected of $n_exp$([ "$skipped_bins" = 1 ] && echo ' (14 binaries not required with --skip-binaries)') expected assets"
     { sed 's/^/missing: /' "$WORK/missing.assets"; sed 's/^/unexpected (not covered by checksums.txt; update EXPECTED if intentional): /' "$WORK/extra.assets"; } >"$WORK/d.txt"
     detail "$WORK/d.txt" 8
     return 1
   fi
   if [ "$skipped_bins" = 1 ]; then
-    pass $id "all $(($(wc -l <"$WORK/exp.assets" | tr -d ' ') - $(wc -l <"$WORK/exp.bins" | tr -d ' '))) expected non-binary assets present (15 SBOMs, checksums.txt, .sig, .pem); the 14 binaries are not required with --skip-binaries"
+    pass $id "all $((n_exp - $(wc -l <"$WORK/exp.bins" | tr -d ' '))) expected non-binary assets present (15 SBOMs, checksums.txt, .sig, .pem$bundle_note); the 14 binaries are not required with --skip-binaries"
     return 0
   fi
-  pass $id "all $(wc -l <"$WORK/exp.assets" | tr -d ' ') expected assets present (14 binaries, 15 SBOMs, checksums.txt, .sig, .pem)"
+  pass $id "all $n_exp expected assets present (14 binaries, 15 SBOMs, checksums.txt, .sig, .pem$bundle_note)"
 }
 
 check_checksums() {
@@ -624,7 +648,7 @@ check_signature() {
     fail release.signature.cert "certificate identity is '${san:-<none>}', expected '$want_id' - signed by a different workflow or tag"
   elif [ -z "$iss_line" ]; then
     skip release.signature.cert "identity matches ($san) but this openssl does not print the OIDC-issuer extension; cosign verifies it"
-  elif ! printf '%s\n' "$iss_line" | grep -qF "$ISSUER"; then
+  elif ! grep -qF "$ISSUER" <<<"$iss_line"; then
     fail release.signature.cert "certificate OIDC issuer is '$(printf '%s' "$iss_line" | tr -d '[:space:]')', expected $ISSUER"
   else
     pass release.signature.cert "certificate names $san, issuer $ISSUER (PARTIAL, consistency only: a self-signed certificate passes this; only cosign proves who signed)"
@@ -636,6 +660,63 @@ check_signature() {
   else
     fail release.signature.offline "checksums.txt.sig does NOT verify against the certificate key - checksums.txt was altered or the signature is wrong"
     detail "$WORK/dgst.out" 2
+  fi
+}
+
+# check_bundle: the Sigstore bundle written by the same cosign sign-blob run as .sig/.pem (release.yml,
+# --new-bundle-format --bundle). It holds the signature, the certificate and the Rekor entry with its
+# inclusion proof, so with --trusted-root cosign has everything it needs locally. Same pinned identity
+# and issuer as release.signature.cosign, and verified over the same private copy of checksums.txt.
+check_bundle() {
+  local id=release.signature.bundle
+  local want_id="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG"
+  if ! fetch_asset "$BUNDLE"; then
+    if [ -f "$WORK/act.assets" ] && grep -qxF "$BUNDLE" "$WORK/act.assets"; then
+      fail $id "$BUNDLE is attached to the release but could not be downloaded"
+      return 1
+    fi
+    skip $id "no $BUNDLE: a release made before the bundle (v0.97.0 and earlier) has only .sig/.pem (release.signature.cosign); nothing to verify with --trusted-root"
+    return 0
+  fi
+  if ! own_copy "$ASSETS_DIR/$BUNDLE" "$WORK/$BUNDLE"; then
+    fail $id "$BUNDLE cannot be read"
+    detail "$WORK/own-copy.err" 2
+    return 1
+  fi
+  if [ -z "$CHECKSUMS" ]; then
+    fail $id "checksums.txt not available: nothing to verify $BUNDLE against"
+    return 1
+  fi
+  # what cosign --new-bundle-format and keyorix verify-release read (cli/internal/sigverify/parse.go):
+  # a protobuf-JSON bundle. Checked without cosign too, so a wrong file is a FAIL, not a SKIP.
+  local mt
+  mt=$(jq -r 'if type == "object" then (.mediaType // "") else "" end' "$WORK/$BUNDLE" 2>/dev/null) || mt=""
+  case $mt in
+    'application/vnd.dev.sigstore.bundle.v0.3+json' | 'application/vnd.dev.sigstore.bundle+json;version=0.'[123]) ;;
+    *)
+      fail $id "$BUNDLE is not a Sigstore protobuf bundle (mediaType '${mt:-<none>}'; release.yml writes bundle.v0.3 with --new-bundle-format)"
+      return 1
+      ;;
+  esac
+  if ! have_cosign; then
+    sig_skip $id "cosign not installed (or --no-cosign): $BUNDLE NOT verified. Run: cosign verify-blob --new-bundle-format --bundle $BUNDLE${TRUSTED_ROOT:+ --trusted-root $TRUSTED_ROOT} --certificate-identity $want_id --certificate-oidc-issuer $ISSUER checksums.txt"
+    return 0
+  fi
+  log "  cosign verify-blob --bundle $BUNDLE checksums.txt"
+  local -a extra=()
+  # shellcheck disable=SC2206 # deliberate word splitting of the user's argument string
+  [ -n "$COSIGN_ARGS" ] && extra=($COSIGN_ARGS)
+  # --new-bundle-format: cosign 2.x otherwise reads --bundle as its older JSON bundle (default true in 3.x)
+  local -a cmd=(cosign verify-blob --new-bundle-format --bundle "$WORK/$BUNDLE"
+    --certificate-identity "$want_id" --certificate-oidc-issuer "$ISSUER")
+  [ -n "$TRUSTED_ROOT" ] && cmd+=(--trusted-root "$TRUSTED_ROOT")
+  [ "${#extra[@]}" -gt 0 ] && cmd+=("${extra[@]}")
+  cmd+=("$CHECKSUMS")
+  if "${cmd[@]}" >"$WORK/cosign.out" 2>"$WORK/cosign.err"; then
+    pass $id "$BUNDLE: checksums.txt signed by $want_id (issuer $ISSUER), trusted root ${TRUSTED_ROOT:-from the cosign TUF cache or mirror}"
+  else
+    fail $id "cosign verify-blob --bundle $BUNDLE FAILED for checksums.txt - do not trust this release"
+    detail "$WORK/cosign.err" 4
   fi
 }
 
@@ -968,6 +1049,8 @@ run_checks() {
   check_checksums
   log "== checksums.txt signature"
   check_signature
+  log "== checksums.txt Sigstore bundle"
+  check_bundle
   check_sboms
   log "== binary provenance"
   check_binary_provenance
@@ -1051,7 +1134,7 @@ st_blob() { # FIXDIR FILE-CONTENT-PATH -> prints digest; stores as blob-<hex>
   printf 'sha256:%s' "$d"
 }
 
-st_world() { # DIR  (env: ST_SAN, ST_ISSUER, ST_BAD_APPVERSION, ST_NO_TAG, ST_SBOM_TYPE)
+st_world() { # DIR  (env: ST_SAN, ST_BUNDLE_SAN, ST_ISSUER, ST_BAD_APPVERSION, ST_NO_TAG, ST_SBOM_TYPE)
   local W=$1 R=selftest/keyorix T=v9.9.9 V=9.9.9 S=0123456789abcdef0123456789abcdef01234567
   local F="$W/fx" A="$W/assets" n oa b
   local RB
@@ -1068,6 +1151,9 @@ st_world() { # DIR  (env: ST_SAN, ST_ISSUER, ST_BAD_APPVERSION, ST_NO_TAG, ST_SB
   openssl dgst -sha256 -sign "$W/key.pem" "$A/checksums.txt" | openssl base64 -A >"$A/checksums.txt.sig"
   openssl base64 -A -in "$W/cert.pem" >"$A/checksums.txt.pem"
   rm -f "$W/key.pem"
+  # the Sigstore bundle: the fake cosign reads the signer and the signed digest from fakeSelftest
+  jq -nc --arg s "$(sha256_of "$A/checksums.txt")" --arg id "${ST_BUNDLE_SAN:-${ST_SAN:-https://github.com/$R/.github/workflows/release.yml@refs/tags/$T}}" \
+    '{mediaType:"application/vnd.dev.sigstore.bundle.v0.3+json",verificationMaterial:{},messageSignature:{},fakeSelftest:{signedSha256:$s,identity:$id}}' >"$A/$BUNDLE"
 
   local idx="$F/index.tsv" api=https://api.github.com/repos/$R
   : >"$idx"
@@ -1239,9 +1325,12 @@ case "${FAKE_COSIGN_VERSION-v3.0.6}" in
 esac
 sub=$1
 shift
-id="" iss="" cert="" sig="" last=""
+id="" iss="" cert="" sig="" last="" bundle="" nbf=0 troot=""
 while [ $# -gt 0 ]; do
   case $1 in
+    --new-bundle-format) nbf=1; shift ;;
+    --bundle) bundle=$2; shift 2 ;;
+    --trusted-root) troot=$2; shift 2 ;;
     --certificate-identity) id=$2; shift 2 ;;
     --certificate-oidc-issuer) iss=$2; shift 2 ;;
     --certificate) cert=$2; shift 2 ;;
@@ -1252,21 +1341,37 @@ done
 wf=https://github.com/selftest/keyorix/.github/workflows
 case $sub in
   verify-blob)
-    if [ ! -s "$cert" ] || [ ! -s "$sig" ] || [ ! -f "$last" ]; then
+    if [ -n "$bundle" ]; then
+      # the protobuf bundle: cosign 2.x reads it only with --new-bundle-format; the bundle names its signer
+      # and the digest it signed (fakeSelftest), a blob with other bytes or another identity is refused
+      if [ "$nbf" != 1 ] || [ ! -s "$bundle" ] || [ ! -f "$last" ]; then
+        echo "Error: fake cosign: verify-blob --bundle needs --new-bundle-format, a bundle and the blob" >&2
+        exit 1
+      fi
+      if [ -n "$troot" ] && [ ! -s "$troot" ]; then echo "Error: fake cosign: trusted root $troot unreadable" >&2; exit 1; fi
+      got=$({ sha256sum "$last" 2>/dev/null || shasum -a 256 "$last"; } | cut -d' ' -f1)
+      if [ "$got" != "$(jq -r '.fakeSelftest.signedSha256 // empty' "$bundle")" ]; then
+        echo "Error: fake cosign: failed to verify signature: the bundle does not sign this blob" >&2
+        exit 1
+      fi
+      want=$(jq -r '.fakeSelftest.identity // empty' "$bundle")
+    elif [ ! -s "$cert" ] || [ ! -s "$sig" ] || [ ! -f "$last" ]; then
       echo "Error: fake cosign: verify-blob needs --certificate, --signature and the blob" >&2
       exit 1
     fi
-    # attacker hook (#5536 class): the file at the blob path changes just as cosign starts
-    [ -n "${FAKE_COSIGN_SWAP_FROM:-}" ] && cp "$FAKE_COSIGN_SWAP_FROM" "$FAKE_COSIGN_SWAP_TO"
-    # like real cosign, accept only the bytes that were signed: they are looked at, not the path
-    if [ -n "${FAKE_COSIGN_SIGNED_SHA256:-}" ]; then
-      got=$({ sha256sum "$last" 2>/dev/null || shasum -a 256 "$last"; } | cut -d' ' -f1)
-      if [ "$got" != "$FAKE_COSIGN_SIGNED_SHA256" ]; then
-        echo "Error: fake cosign: invalid signature when validating ASN.1 encoded signature (blob is not the signed one)" >&2
-        exit 1
+    if [ -z "$bundle" ]; then
+      # attacker hook (#5536 class): the file at the blob path changes just as cosign starts
+      [ -n "${FAKE_COSIGN_SWAP_FROM:-}" ] && cp "$FAKE_COSIGN_SWAP_FROM" "$FAKE_COSIGN_SWAP_TO"
+      # like real cosign, accept only the bytes that were signed: they are looked at, not the path
+      if [ -n "${FAKE_COSIGN_SIGNED_SHA256:-}" ]; then
+        got=$({ sha256sum "$last" 2>/dev/null || shasum -a 256 "$last"; } | cut -d' ' -f1)
+        if [ "$got" != "$FAKE_COSIGN_SIGNED_SHA256" ]; then
+          echo "Error: fake cosign: invalid signature when validating ASN.1 encoded signature (blob is not the signed one)" >&2
+          exit 1
+        fi
       fi
+      want="$wf/release.yml@refs/tags/v9.9.9"
     fi
-    want="$wf/release.yml@refs/tags/v9.9.9"
     ;;
   verify)
     d=${last##*@sha256:}
@@ -1290,7 +1395,7 @@ if [ "$iss" != "${FAKE_COSIGN_SIGNER_ISSUER:-https://token.actions.githubusercon
   exit 1
 fi
 # attacker hook: the file changes right after cosign accepted it
-[ "$sub" = verify-blob ] && [ -n "${FAKE_COSIGN_SWAP_AFTER_FROM:-}" ] && cp "$FAKE_COSIGN_SWAP_AFTER_FROM" "$FAKE_COSIGN_SWAP_AFTER_TO"
+[ "$sub" = verify-blob ] && [ -z "$bundle" ] && [ -n "${FAKE_COSIGN_SWAP_AFTER_FROM:-}" ] && cp "$FAKE_COSIGN_SWAP_AFTER_FROM" "$FAKE_COSIGN_SWAP_AFTER_TO"
 exit 0
 EOF
   chmod +x "$WORK/st/bin/cosign"
@@ -1352,10 +1457,10 @@ self_test() {
   log "self-test 1/20: consistent synthetic release: every check PASS, only the gh check SKIPped (exit 2)"
   st_world "$WORK/st/ok"
   PATH="$WORK/st/bin:$PATH" st_run ok 2 "${base[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
-  for id in source.commit release.assets release.checksums.listing release.checksums.sboms release.checksums.binaries release.signature.cosign release.signature.cert release.signature.offline release.sbom release.provenance ci.release-run ci.docker-publish-run image.server.tag image.server.shatag image.server.platforms image.server.sbom image.server.buildkit-provenance image.server.signature image.server.slsa image.server-airgap.tag image.k8s-sync.signature image.operator.slsa image.mcp.platforms image.web.platforms chart.keyorix.version chart.keyorix-operator.signature; do
+  for id in source.commit release.assets release.checksums.listing release.checksums.sboms release.checksums.binaries release.signature.cosign release.signature.bundle release.signature.cert release.signature.offline release.sbom release.provenance ci.release-run ci.docker-publish-run image.server.tag image.server.shatag image.server.platforms image.server.sbom image.server.buildkit-provenance image.server.signature image.server.slsa image.server-airgap.tag image.k8s-sync.signature image.operator.slsa image.mcp.platforms image.web.platforms chart.keyorix.version chart.keyorix-operator.signature; do
     st_expect "$ST_OUT" PASS "$id"
   done
-  st_count "$ST_OUT" '^PASS ' 60
+  st_count "$ST_OUT" '^PASS ' 61
   st_count "$ST_OUT" '^FAIL ' 0
   st_count "$ST_OUT" '^SKIP ' 1 # --no-gh: the cryptographic gh check is the only thing not run
   st_expect "$ST_OUT" SKIP release.provenance.gh
@@ -1444,7 +1549,7 @@ self_test() {
   st_expect "$ST_OUT" SKIP chart.keyorix-operator.signature
   st_expect "$ST_OUT" PASS image.server.sbom
   st_count "$ST_OUT" '^FAIL ' 0
-  st_count "$ST_OUT" '^PASS ' 51
+  st_count "$ST_OUT" '^PASS ' 52
   st_count "$ST_OUT" '^SKIP ' 10 # gh + 6 image + 3 chart signatures
   st_count "$ST_OUT" 'too old to see referrer signatures.*Install cosign >= 3' 9
   st_count "$ST_OUT" '^PRECONDITION NOT MET: cosign v2.5.2 cannot see the referrer signatures' 1
@@ -1514,7 +1619,7 @@ self_test() {
   st_expect "$ST_OUT" PASS release.signature.offline
   st_expect "$ST_OUT" SKIP image.server.signature
   st_count "$ST_OUT" '^FAIL ' 0
-  st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED: 10 cosign signature check' 1
+  st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED: 11 cosign signature check' 1
   st_count "$ST_OUT" 'PARTIAL, consistency only' 2
   # the documented air-gap recipe, plus --allow-skip
   st_run airgap-allow 2 "${base[@]}" --offline --no-cosign --allow-skip --commit 0123456789abcdef0123456789abcdef01234567 --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
@@ -1522,7 +1627,7 @@ self_test() {
   st_expect "$ST_OUT" PASS release.checksums.binaries
   st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED' 1
   st_run airgap-allow-noimg 2 "${base[@]}" --offline --no-cosign --allow-skip --skip-images --skip-charts --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
-  st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED: 1 cosign signature check' 1
+  st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED: 2 cosign signature check' 1 # .sig/.pem and the bundle
   # cosign v2 cannot see the image/chart signatures: their SKIPs are not covered either
   PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.5.2 st_run cosign2-allow 2 "${base[@]}" --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_expect "$ST_OUT" PASS release.signature.cosign
@@ -1563,10 +1668,12 @@ self_test() {
   st_count "$WORK/st/cosign.log" '^verify-blob --certificate [^ ]+/checksums\.txt\.pem --signature [^ ]+/checksums\.txt\.sig --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com [^ ]+/checksums\.txt$' 1
   st_count "$WORK/st/cosign.log" '^verify --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/docker-publish\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com registry\.test/keyorix/keyorix-[a-z0-9-]+@sha256:[0-9a-f]{64}$' 6
   st_count "$WORK/st/cosign.log" '^verify --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com registry\.test/keyorix/charts/keyorix[a-z0-9-]*@sha256:[0-9a-f]{64}$' 3
-  st_count "$WORK/st/cosign.log" '^verify' 10
+  st_count "$WORK/st/cosign.log" '^verify-blob --new-bundle-format --bundle [^ ]+/checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com [^ ]+/checksums\.txt$' 1
+  st_count "$WORK/st/cosign.log" '^verify' 11
   # signed under another OIDC issuer: cosign refuses, every signature check FAILs
   PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_SIGNER_ISSUER=https://accounts.google.com st_run issuer 1 "${base[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_expect "$ST_OUT" FAIL release.signature.cosign
+  st_expect "$ST_OUT" FAIL release.signature.bundle
   st_expect "$ST_OUT" FAIL image.server.signature
   st_expect "$ST_OUT" FAIL chart.keyorix.signature
   # a certificate whose issuer extension names another issuer: the partial check FAILs too
@@ -1585,6 +1692,67 @@ self_test() {
   PATH="$WORK/st/bin:$PATH" st_run nopem 1 "${base[@]}" --assets-dir "$WORK/st/nopem/assets" --fixtures "$WORK/st/nopem/fx" v9.9.9
   st_expect "$ST_OUT" FAIL release.signature.files
   st_count "$ST_OUT" '^PASS +release\.signature\.cosign' 0
+
+  log "self-test 13b/20: the Sigstore bundle: pinned identity, issuer and --trusted-root PASS; wrong identity, tampered checksums.txt, a non-bundle and an unreadable bundle FAIL; no bundle (pre-bundle release) and no cosign SKIP"
+  local sb=(--skip-images --skip-charts)
+  # good bundle, with --trusted-root: what cosign is asked, over the private copies (never the assets dir)
+  printf '{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1"}\n' >"$WORK/st/trusted_root.json"
+  : >"$WORK/st/cosign-b.log"
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_LOG="$WORK/st/cosign-b.log" st_run bundle-tr 2 "${base[@]}" "${sb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL ' 0
+  st_count "$ST_OUT" '^PASS +release\.signature\.bundle +checksums\.txt\.sigstore\.json: checksums\.txt signed by https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 .*trusted root [^ ]+/trusted_root\.json$' 1
+  st_count "$WORK/st/cosign-b.log" '^verify-blob --new-bundle-format --bundle [^ ]+/checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com --trusted-root [^ ]+/trusted_root\.json [^ ]+/checksums\.txt$' 1
+  st_count "$WORK/st/cosign-b.log" '/assets/' 0
+  st_run bundle-tr-missing 3 "${base[@]}" "${sb[@]}" --trusted-root "$WORK/st/no-such-root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_expect_err bundle-tr-missing "--trusted-root $WORK/st/no-such-root.json is not a readable file"
+  # signed by another workflow: cosign refuses the pinned identity; the .sig/.pem leg is unaffected
+  ST_BUNDLE_SAN=https://github.com/selftest/keyorix/.github/workflows/other.yml@refs/tags/v9.9.9 st_world "$WORK/st/bundle-id"
+  PATH="$WORK/st/bin:$PATH" st_run bundle-id 1 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/bundle-id/assets" --fixtures "$WORK/st/bundle-id/fx" v9.9.9
+  st_expect "$ST_OUT" FAIL release.signature.bundle
+  st_expect "$ST_OUT" PASS release.signature.cosign
+  st_count "$ST_OUT" 'none of the expected identities matched' 1
+  # checksums.txt edited after signing (an SBOM line): the bundle does not sign these bytes
+  st_world "$WORK/st/bundle-sum"
+  awk '{ if ($2 == "keyorix_darwin_arm64_sbom.cdx.json") $1 = "0000000000000000000000000000000000000000000000000000000000000000"; print $1 "  " $2 }' "$WORK/st/bundle-sum/assets/checksums.txt" >"$WORK/st/bundle-sum/c.txt"
+  mv "$WORK/st/bundle-sum/c.txt" "$WORK/st/bundle-sum/assets/checksums.txt"
+  PATH="$WORK/st/bin:$PATH" st_run bundle-sum 1 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/bundle-sum/assets" --fixtures "$WORK/st/bundle-sum/fx" v9.9.9
+  st_expect "$ST_OUT" FAIL release.signature.bundle
+  st_count "$ST_OUT" 'the bundle does not sign this blob' 1
+  # not a protobuf bundle (the older cosign JSON bundle has no mediaType; garbage is not JSON): FAIL, also without cosign
+  st_world "$WORK/st/bundle-fmt"
+  jq -c 'del(.mediaType) | .base64Signature = "x"' "$WORK/st/bundle-fmt/assets/$BUNDLE" >"$WORK/st/bundle-fmt/b.json"
+  mv "$WORK/st/bundle-fmt/b.json" "$WORK/st/bundle-fmt/assets/$BUNDLE"
+  st_run bundle-fmt 1 "${base[@]}" "${sb[@]}" --no-cosign --allow-skip --assets-dir "$WORK/st/bundle-fmt/assets" --fixtures "$WORK/st/bundle-fmt/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +checksums\.txt\.sigstore\.json is not a Sigstore protobuf bundle \(mediaType .<none>.' 1
+  printf 'not json\n' >"$WORK/st/bundle-fmt/assets/$BUNDLE"
+  PATH="$WORK/st/bin:$PATH" st_run bundle-garbage 1 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/bundle-fmt/assets" --fixtures "$WORK/st/bundle-fmt/fx" v9.9.9
+  st_expect "$ST_OUT" FAIL release.signature.bundle
+  # unreadable bundle (skipped, and said so, where the test runs as root, which reads any file)
+  st_world "$WORK/st/bundle-unread"
+  chmod 000 "$WORK/st/bundle-unread/assets/$BUNDLE"
+  if [ ! -r "$WORK/st/bundle-unread/assets/$BUNDLE" ]; then
+    PATH="$WORK/st/bin:$PATH" st_run bundle-unread 1 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/bundle-unread/assets" --fixtures "$WORK/st/bundle-unread/fx" v9.9.9
+    st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +checksums\.txt\.sigstore\.json cannot be read' 1
+  else
+    log "  skipped: the unreadable-bundle case (running as root)"
+  fi
+  chmod 600 "$WORK/st/bundle-unread/assets/$BUNDLE"
+  # no bundle (the v0.97.0 shape): a SKIP that says why, never a PASS. The signer is still proven by
+  # release.signature.cosign (.sig/.pem), so this SKIP is not a missing signature check: --allow-skip covers it
+  st_world "$WORK/st/bundle-none"
+  rm "$WORK/st/bundle-none/assets/$BUNDLE"
+  PATH="$WORK/st/bin:$PATH" st_run bundle-none 2 "${base[@]}" "${sb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +no checksums\.txt\.sigstore\.json: a release made before the bundle' 1
+  st_expect "$ST_OUT" PASS release.signature.cosign
+  st_expect "$ST_OUT" PASS release.assets
+  st_count "$ST_OUT" '^FAIL ' 0
+  st_count "$ST_OUT" '^PASS +release\.signature\.bundle' 0
+  PATH="$WORK/st/bin:$PATH" st_run bundle-none-allow 0 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  st_count "$ST_OUT" 'SIGNATURES NOT VERIFIED' 0
+  # good bundle, no cosign: a signature SKIP with the command to run, never covered by --allow-skip
+  st_run bundle-nocosign 2 "${base[@]}" "${sb[@]}" --no-cosign --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +cosign not installed .*Run: cosign verify-blob --new-bundle-format --bundle checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/' 1
+  st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED: 2 cosign signature check' 1
 
   log "self-test 14/20: REGISTRY_USER/REGISTRY_PASSWORD go to the registry only, GITHUB_TOKEN to api.github.com only, both never on a command line"
   st_fake_curl
@@ -1661,10 +1829,10 @@ self_test() {
   PATH="$WORK/st/bin:$PATH" GITHUB_TOKEN=tok KRB_LISTER="sh $WORK/st/lister.sh" KRB_STUB_JSON='[{"number":3642,"title":"audit key transition","url":"u"}]' st_run blk-default 2 "${base[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_count "$ST_OUT" 'release\.blockers|release gate|3642' 0
   st_count "$ST_OUT" '^FAIL ' 0
-  st_count "$ST_OUT" '^PASS ' 60
+  st_count "$ST_OUT" '^PASS ' 61
   PATH="$WORK/st/bin:$PATH" KRB_LISTER="sh $WORK/st/lister.sh" KRB_STUB_JSON='[]' st_run blk-green 2 "${base[@]}" --check-blockers --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_expect "$ST_OUT" PASS release.blockers
-  st_count "$ST_OUT" '^PASS ' 61
+  st_count "$ST_OUT" '^PASS ' 62
   PATH="$WORK/st/bin:$PATH" KRB_LISTER="sh $WORK/st/lister.sh" KRB_STUB_JSON='[{"number":3642,"title":"audit key transition","url":"u"}]' st_run blk-red 1 "${base[@]}" --check-blockers --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_expect "$ST_OUT" FAIL release.blockers
   st_count "$ST_OUT" '#3642  audit key transition' 1
@@ -1808,7 +1976,8 @@ self_test() {
     st_run aba 1 "${base[@]}" --assets-dir "$WORK/st/aba/assets" --fixtures "$WORK/st/aba/fx" v9.9.9
   st_expect "$ST_OUT" FAIL release.signature.cosign
   st_expect "$ST_OUT" FAIL release.signature.offline
-  st_count "$ST_OUT" '^PASS +release\.signature\.(cosign|offline)( |$)' 0
+  st_expect "$ST_OUT" FAIL release.signature.bundle
+  st_count "$ST_OUT" '^PASS +release\.signature\.(cosign|offline|bundle)( |$)' 0
   # (b) the signed A is read; right after cosign accepted it the file becomes B' (another digest for the server
   # binary). Nothing after the signature check may read B': the run is the unswapped one (exit 2, no FAIL).
   st_world "$WORK/st/abb"
@@ -1817,6 +1986,7 @@ self_test() {
     st_run abb 2 "${base[@]}" --assets-dir "$WORK/st/abb/assets" --fixtures "$WORK/st/abb/fx" v9.9.9
   st_count "$ST_OUT" '^FAIL ' 0
   st_expect "$ST_OUT" PASS release.signature.cosign
+  st_expect "$ST_OUT" PASS release.signature.bundle
   st_expect "$ST_OUT" PASS release.provenance
   # (c) source guard: the assets-dir checksums.txt is named exactly once outside comments (the copy into the
   # private dir); every other reader uses that copy. A new "$ASSETS_DIR/checksums.txt" read breaks this count.
@@ -1824,22 +1994,34 @@ self_test() {
   # shellcheck disable=SC2016  # a literal regex, the $ is not meant to expand
   st_count "$WORK/st/self.nocomment" '\$ASSETS_DIR/checksums\.txt([^.A-Za-z]|$)' 1
 
-  log "self-test 20/20: the 32 expected asset names equal what 'make -n release' and release.yml emit for a fake tag"
+  log "self-test 20/20: the 33 expected asset names equal what 'make -n release' and release.yml emit for a fake tag"
   # Offline and derived, not asserted: the binary and SBOM names are the -o/-output targets of the
   # dry-run recipe (the same recipe the release job runs), checksums.txt is the recipe's own
-  # checksum step, and the .sig/.pem names are the cosign --output-* paths of release.yml.
+  # checksum step, and the .sig/.pem/.sigstore.json names are every dist/ token inside the
+  # "Sign checksums.txt" step of release.yml, whatever flag carries it (#6420: deriving only the
+  # --output-* flag names missed --bundle; a flag list is the same gap again). The signed input
+  # checksums.txt is removed by the sort -u. A renamed step yields too few tokens and fails.
   # Skipped (and said so) where the repository is not next to the script, as when it is downloaded alone.
   local repo_root
   repo_root="$(dirname "$SELF")/../.."
   if have make && [ -f "$repo_root/Makefile" ] && [ -f "$repo_root/.github/workflows/release.yml" ]; then
     make -n -C "$repo_root" release VERSION=v9.9.9 -o populate-webui-dist >"$WORK/st/make.out" 2>/dev/null
+    awk '/- name: Sign checksums\.txt/{f=1;next} f && /^ *- name:/{f=0} f' "$repo_root/.github/workflows/release.yml" |
+      grep -Eo 'dist/[A-Za-z0-9._-]+' | sed 's|^dist/||' >"$WORK/st/sign.names" || true
+    sort -u "$WORK/st/sign.names" >"$WORK/st/sign.uniq"
+    if [ "$(wc -l <"$WORK/st/sign.uniq")" -ge 3 ]; then
+      ST_OK=$((ST_OK + 1))
+    else
+      ST_BAD=$((ST_BAD + 1))
+      printf '  SELF-TEST MISMATCH: fewer than 3 dist/ names found in the "Sign checksums.txt" step of release.yml (renamed step?)\n' >&2
+    fi
     {
       grep -Eo '(-o|-output) [^ ]*dist/[^ ]+' "$WORK/st/make.out" | sed -E 's|.*dist/||'
       grep -Eo 'build-frontend-sbom\.mjs [^ ]*dist/[^ ]+' "$WORK/st/make.out" | sed -E 's|.*dist/||'
       grep -q 'sha256sum \* > checksums\.txt' "$WORK/st/make.out" && echo checksums.txt
-      grep -Eo -- '--output-(signature|certificate) dist/[^ ]+' "$repo_root/.github/workflows/release.yml" | sed -E 's|.*dist/||'
+      cat "$WORK/st/sign.names"
     } | sort -u >"$WORK/st/make.assets"
-    st_count "$WORK/st/make.assets" . 32
+    st_count "$WORK/st/make.assets" . 33
     if cmp -s "$WORK/st/make.assets" "$WORK/exp.assets"; then
       ST_OK=$((ST_OK + 1))
     else
@@ -1850,6 +2032,21 @@ self_test() {
   else
     log "  skipped: make, the Makefile or .github/workflows/release.yml not found next to the script"
   fi
+
+  log "self-test 20b/20: #6420: a release with $BUNDLE (33 assets) and a pre-bundle release (32, the v0.97.0 shape) both pass release.assets"
+  st_run assets33 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^PASS +release\.assets +all 33 expected assets present \(14 binaries, 15 SBOMs, checksums\.txt, \.sig, \.pem, \.sigstore\.json\)$' 1
+  st_world "$WORK/st/prebundle"
+  rm "$WORK/st/prebundle/assets/$BUNDLE"
+  st_run assets32 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v9.9.9
+  st_count "$ST_OUT" '^PASS +release\.assets +all 32 expected assets present .*no checksums\.txt\.sigstore\.json: a release made before the bundle' 1
+  st_count "$ST_OUT" '^FAIL ' 0
+  # the bundle next to an unknown file: the unknown one is still reported, the bundle is not
+  printf 'x\n' >"$WORK/st/prebundle/assets/checksums.txt.bundle"
+  st_run assets32-extra 1 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.assets +0 missing, 1 unexpected of 32 expected assets' 1
+  st_count "$ST_OUT" 'unexpected .*: checksums\.txt\.bundle$' 1
+  rm "$WORK/st/prebundle/assets/checksums.txt.bundle"
 
   printf 'self-test: %d assertions passed, %d failed\n' "$ST_OK" "$ST_BAD"
   [ "$ST_BAD" = 0 ] || { log "outputs kept in $WORK/st"; KEEP_WORK=1; return 1; }
@@ -1872,6 +2069,10 @@ while [ $# -gt 0 ]; do
       # no set -e here: a bare "shift 2" with one argument left fails silently and the loop never ends
       [ $# -ge 2 ] || { usage >&2; die "--cosign-args needs a value (pass \"\" for none)"; }
       COSIGN_ARGS=$2; shift 2 ;;
+    --trusted-root)
+      [ -n "${2:-}" ] || { usage >&2; die "--trusted-root needs FILE"; }
+      [ -f "$2" ] && [ -r "$2" ] || die "--trusted-root $2 is not a readable file"
+      TRUSTED_ROOT=$2; shift 2 ;;
     --no-cosign) NO_COSIGN=1; shift ;;
     --no-gh) NO_GH=1; shift ;;
     --check-blockers) CHECK_BLOCKERS=1; shift ;;
