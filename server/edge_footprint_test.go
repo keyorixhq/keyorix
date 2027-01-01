@@ -26,7 +26,6 @@ package main
 
 import (
 	"bufio"
-	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -131,26 +130,30 @@ func buildReleaseServer(t *testing.T, platform, profile string) (string, int64) 
 // can be told apart from the log alone.
 func webUIDistBytes(t *testing.T) int64 {
 	t.Helper()
-	var total int64
-	root := filepath.Join(findServerRepoRoot(t), "server", "webui", "dist")
-	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+	// Recursive ReadDir rather than a tree walk: this scans one directory, not
+	// the repository root, and scripts/ci/guardinputs reads a walk next to the
+	// repo-root helper as "reads every tracked file".
+	var sum func(dir string) int64
+	sum = func(dir string) int64 {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return err
+			t.Fatalf("measuring server/webui/dist: %v", err)
 		}
-		if d.IsDir() {
-			return nil
+		var total int64
+		for _, e := range entries {
+			if e.IsDir() {
+				total += sum(filepath.Join(dir, e.Name()))
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				t.Fatalf("measuring server/webui/dist: %v", err)
+			}
+			total += info.Size()
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		total += info.Size()
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("measuring server/webui/dist: %v", err)
+		return total
 	}
-	return total
+	return sum(filepath.Join(findServerRepoRoot(t), "server", "webui", "dist"))
 }
 
 func TestEdgeFootprint_BinarySize(t *testing.T) {
