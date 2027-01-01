@@ -222,7 +222,13 @@ func TestLimiter_RaceAccountingReturnsToZero(t *testing.T) {
 			}
 		})
 	}
-	wg.Wait()
+	workersDone := make(chan struct{})
+	go func() { wg.Wait(); close(workersDone) }()
+	select {
+	case <-workersDone:
+	case <-time.After(time.Minute):
+		t.Fatal("workers still running after a minute: a release blocked (over-released slot?) or a waiter never woke")
+	}
 	close(stop)
 	sampler.Wait()
 
