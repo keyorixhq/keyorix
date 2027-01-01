@@ -183,14 +183,25 @@ paths:
                           username: {type: string}
                           email: {type: string}
         '400': {$ref: '#/components/responses/Error'}
-  /auth/setup/{token}:
-    get:
+  /auth/setup/describe:
+    post:
       tags: [Auth]
       summary: Describe a single-use setup token without consuming it
-      description: Return non-sensitive metadata about a setup token (purpose, email) without consuming it.
-      operationId: authGetSetupToken
-      parameters:
-        - {name: token, in: path, required: true, schema: {type: string}}
+      description: >-
+        Return non-sensitive metadata about a setup token (purpose, email) without
+        consuming it. The token is sent in the body; the setup link carries it in the
+        URL fragment (<base_url>/setup#<token>), never in a path or query.
+      operationId: authDescribeSetup
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string}
       responses:
         '200':
           description: Non-sensitive description of the setup token
@@ -206,6 +217,7 @@ paths:
                       purpose: {type: string}
                       email: {type: string}
                       display_name: {type: string}
+        '400': {$ref: '#/components/responses/Error'}
         '410': {description: The setup link is no longer valid (unknown/expired/used)}
   /auth/setup/consume:
     post:

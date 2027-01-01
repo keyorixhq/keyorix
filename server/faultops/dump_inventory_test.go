@@ -110,7 +110,7 @@ var mutatingHTTPMethods = map[string]bool{
 // handler in the router for writes. A GET that writes anywhere else stays
 // invisible here until someone adds it, which is the "enumeration only as
 // complete as the idioms it knows about" gap (CLAUDE.md), stated rather than
-// hidden. GET /auth/setup/{token} was checked and is read-only (it inspects
+// hidden. The setup-link describe (now POST /auth/setup/describe) is read-only (it inspects
 // the token; POST /auth/setup/consume consumes it).
 var stateChangingGETRoutes = map[string]bool{
 	"/auth/sso/{provider}/login":    true,

@@ -71,7 +71,7 @@ var awPublicRoutes = map[string]string{
 	"POST /auth/webauthn/passwordless/begin":  "passwordless passkey login",
 	"POST /auth/webauthn/passwordless/finish": "passwordless passkey login",
 	"POST /system/init":                       "first-run bootstrap (bootstrap token)",
-	"GET /auth/setup/{token}":                 "credential-delivery link: the bearer is the setup token",
+	"POST /auth/setup/describe":               "credential-delivery link: the bearer is the setup token",
 	"POST /auth/setup/consume":                "credential-delivery link: the bearer is the setup token",
 	"GET /auth/sso/providers":                 "login page provider list",
 	"GET /auth/sso/{provider}/login":          "SSO redirect",
