@@ -1,1 +1,1 @@
-server/middleware	27	11	baseline 2026-12-27 measured 25 files, 8 dependents
+server/middleware	28	11	raised 27 to measured 28 files (PR #6427, OVERLOAD-SHED-1): admission.go is the REST half of the ADR-142 in-flight limit and the admission-class context key; it must sit in the /api/v1 chain between Authentication and PrincipalRateLimit, which read the same context, and the limiter itself is already a separate package (internal/admission); baseline 2026-12-27 measured 25 files, 8 dependents
