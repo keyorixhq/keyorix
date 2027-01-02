@@ -382,8 +382,11 @@ func FuzzGRPCRESTSecretReadAuthzParity(f *testing.F) {
 		// grant/revoke is seen immediately on both surfaces. (InvalidateTokenCache writes a
 		// negative TOMBSTONE that would make REST deny a still-valid token — a false
 		// divergence from gRPC, which has no auth cache.)
-		w.db.Exec("DELETE FROM user_roles WHERE user_id IN (?,?,?)",
-			w.principals[0].id, w.principals[1].id, w.principals[2].id)
+		//
+		// This oracle compares REST with gRPC and keeps no model, so a grant left by a
+		// lost reset cannot read as a bypass here; the reset is still checked so an
+		// input never runs from a state it did not start in (INVALID RUN).
+		resetFuzzGrants(t, w.db, w.principals[0].id, w.principals[1].id, w.principals[2].id)
 
 		projFor := func(sel int) uint {
 			if sel%2 == 1 {

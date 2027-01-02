@@ -27,11 +27,18 @@ import (
 // a concurrent writer after this read is simply newer than the cutoff and kept:
 // a prune can leave more than keep versions for a moment, never fewer, and never
 // removes the current one. keep below 1 is refused.
-func (ls *LocalStorage) PruneSecretVersions(ctx context.Context, secretID uint, keep int) (int64, error) {
+//
+// oldestKept is the version_number of that cutoff (the oldest of the versions the
+// prune kept; with fewer than keep versions, the oldest there is; 0 for none). It
+// comes from the same read that decides the removal, so with keep 1 it is the
+// current version the prune really kept even when another connection committed a
+// newer one after the caller's own earlier read (PostgreSQL READ COMMITTED, #6468).
+func (ls *LocalStorage) PruneSecretVersions(ctx context.Context, secretID uint, keep int) (int64, int, error) {
 	if keep < 1 {
-		return 0, fmt.Errorf("prune versions of secret %d: keep %d is below 1, the current version is never removed", secretID, keep)
+		return 0, 0, fmt.Errorf("prune versions of secret %d: keep %d is below 1, the current version is never removed", secretID, keep)
 	}
 	var removed int64
+	var oldestKept int
 	err := ls.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var cutoff []int
 		if err := tx.Model(&models.SecretVersion{}).Where(sqlWhereSecretNodeID, secretID).
@@ -40,8 +47,11 @@ func (ls *LocalStorage) PruneSecretVersions(ctx context.Context, secretID uint, 
 			return err
 		}
 		if len(cutoff) == 0 {
-			return nil // keep or fewer versions: nothing to remove
+			// Fewer than keep versions: nothing to remove, the oldest there is stays.
+			return tx.Model(&models.SecretVersion{}).Where(sqlWhereSecretNodeID, secretID).
+				Select("COALESCE(MIN(version_number), 0)").Scan(&oldestKept).Error
 		}
+		oldestKept = cutoff[0]
 		const older = "secret_node_id = ? AND version_number < ?"
 		for _, c := range SecretPurgeCascades() {
 			if c.Parent != PurgeParentSecretVersion {
@@ -60,9 +70,9 @@ func (ls *LocalStorage) PruneSecretVersions(ctx context.Context, secretID uint, 
 		return nil
 	})
 	if err != nil {
-		return 0, fmt.Errorf("prune versions of secret %d: %w", secretID, err)
+		return 0, 0, fmt.Errorf("prune versions of secret %d: %w", secretID, err)
 	}
-	return removed, nil
+	return removed, oldestKept, nil
 }
 
 // UpdateProjectKeepVersions sets projects.keep_versions on a live project row; nil
