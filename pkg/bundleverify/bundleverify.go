@@ -568,10 +568,13 @@ func process(r io.Reader, reg *trust.KeyRegistry, opts *extractOpts) (*Manifest,
 			return nil, fmt.Errorf("%w: %w", ErrAfterCommit, err)
 		}
 		// The external record pins the manifest record just written, so a later import can
-		// still accept it once m.KeyID is rotated out or expired (previousFromInstallState).
+		// still accept it once m.KeyID is rotated out or expired (previousFromInstallState),
+		// and keeps the release-date floor that record alone would let a writer of destDir
+		// lower (RecordedReleaseFloor).
 		if err := writeExternalInstallRecord(opts.destDir, externalStateRecord{
 			Version: m.Version, RecordSHA256: recordSum, KeyID: m.KeyID,
-			ImportedAt: time.Now().UTC().Format(time.RFC3339),
+			ImportedAt:   time.Now().UTC().Format(time.RFC3339),
+			ReleaseFloor: nextReleaseFloor(opts.destDir, m.ReleasedAt),
 		}); err != nil {
 			return nil, fmt.Errorf("%w: %w: %w", ErrAfterCommit, ErrExternalRecordWrite, err)
 		}

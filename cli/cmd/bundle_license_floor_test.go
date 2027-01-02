@@ -104,7 +104,11 @@ func TestBundleImportLicence_LastVerifiedImportFloor(t *testing.T) {
 		t.Fatalf("the verified import's release date must be the floor: %v", err)
 	}
 
-	// A record whose signature does not verify gives no floor (the build date stays).
+	// A record whose signature does not verify gives no floor (the build date stays). The
+	// install-state record of the import above keeps its release date outside --dest
+	// (BUNDLE-DEST-ROLLBACK-1), so point the CLI at an empty install-state directory: only the
+	// forged record in --dest is judged here.
+	t.Setenv("KEYORIX_BUNDLE_STATE_DIR", t.TempDir())
 	rec := filepath.Join(dest, ".keyorix-manifest.signed")
 	b, rerr := os.ReadFile(rec)
 	if rerr != nil {
