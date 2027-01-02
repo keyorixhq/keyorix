@@ -117,6 +117,7 @@ evidence_delivery.webhook.token
 expiry_reminders.enabled
 expiry_reminders.lead_days
 expiry_reminders.schedule
+identity_providers.ca_bundle_file
 jit_access_expiry.enabled
 jit_access_expiry.schedule
 license.deployment_id
@@ -150,6 +151,7 @@ notifications.webhook.signing_secret
 notifications.webhook.token
 oidc.enabled
 oidc.issuers.audiences
+oidc.issuers.ca_bundle_file
 oidc.issuers.issuer
 oidc.issuers.jwks_uri
 oidc.issuers.max_token_age_seconds
@@ -295,6 +297,7 @@ soft_delete.enabled
 soft_delete.retention_days
 sso.enabled
 sso.providers.auto_provision
+sso.providers.ca_bundle_file
 sso.providers.client_id
 sso.providers.client_secret
 sso.providers.default_role

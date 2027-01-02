@@ -32,6 +32,10 @@ type OIDCIssuerConfig struct {
 	// minted, so without this a far-future-exp token (misconfigured or
 	// malicious issuer) would verify indefinitely.
 	MaxTokenAgeSeconds int `yaml:"max_token_age_seconds"`
+	// CABundleFile overrides identity_providers.ca_bundle_file for this issuer's
+	// JWKS fetch: a PEM file of CA certificates added to the system roots. Empty:
+	// the shared default, or the system roots only when that is empty too.
+	CABundleFile string `yaml:"ca_bundle_file"`
 }
 
 // GetAPIKey returns the resolved API key, preferring the environment variable.

@@ -16,18 +16,16 @@ import (
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"strings"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/cabundle"
 	"github.com/keyorixhq/keyorix/internal/clockcheck"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/localca"
-	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/tlsreload"
 )
 
@@ -54,7 +52,7 @@ const (
 const RenewWarnWithin = 30 * 24 * time.Hour
 
 // maxBundleSize bounds the CA bundle read, like tlsreload's pair files.
-const maxBundleSize = 1 << 20
+const maxBundleSize = cabundle.MaxSize
 
 // Error is a refusal. Detail is a complete sentence without key material.
 type Error struct {
@@ -115,32 +113,11 @@ func NewBYOValidator(c config.CertificatesConfig, buildDate string) (*Validator,
 }
 
 func loadBundle(path string) (*x509.CertPool, error) {
-	f, _, err := secretenv.OpenRegular(path, 0)
+	certs, err := cabundle.Load("server.certificates.byo.ca_bundle_file", path)
 	if err != nil {
-		return nil, refuse(ReasonBundle, "server.certificates.byo.ca_bundle_file cannot be read: %v", err)
+		return nil, refuse(ReasonBundle, "%v", err)
 	}
-	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, maxBundleSize+1))
-	if err != nil || len(raw) > maxBundleSize {
-		return nil, refuse(ReasonBundle, "server.certificates.byo.ca_bundle_file (%s) cannot be read or is larger than %d bytes", path, maxBundleSize)
-	}
-	pool := x509.NewCertPool()
-	n := 0
-	for block, rest := pem.Decode(raw); block != nil; block, rest = pem.Decode(rest) {
-		if block.Type != "CERTIFICATE" {
-			continue
-		}
-		c, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return nil, refuse(ReasonBundle, "server.certificates.byo.ca_bundle_file (%s) holds a certificate that cannot be read: %v", path, err)
-		}
-		pool.AddCert(c)
-		n++
-	}
-	if n == 0 {
-		return nil, refuse(ReasonBundle, "server.certificates.byo.ca_bundle_file (%s) holds no certificate: put your organisation's root (and intermediate) CA certificates in it as PEM, or leave it empty to use the system CA store", path)
-	}
-	return pool, nil
+	return cabundle.Pool(certs), nil
 }
 
 // Result is the judgement of one pair.

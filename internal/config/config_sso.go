@@ -34,6 +34,11 @@ type SSOProviderConfig struct {
 	// only the issuer's host is accepted, and a provider whose token_endpoint is
 	// elsewhere is skipped at start-up (#4738).
 	TokenEndpointHosts []string `yaml:"token_endpoint_hosts"`
+	// CABundleFile overrides identity_providers.ca_bundle_file for this OIDC
+	// provider's discovery, JWKS and token requests: a PEM file of CA
+	// certificates added to the system roots. Empty: the shared default, or the
+	// system roots only when that is empty too. Ignored for SAML providers.
+	CABundleFile string `yaml:"ca_bundle_file"`
 
 	// AutoProvision JIT-creates a Keyorix account on a first SSO login whose verified
 	// identity matches no existing user — so an IdP that isn't wired for SCIM push can
