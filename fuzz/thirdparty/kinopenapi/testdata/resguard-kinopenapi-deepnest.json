@@ -1,0 +1,20 @@
+{
+  "target": "kin_visitjson_deepnest",
+  "platform": "unsupported",
+  "factor": 4,
+  "seeds": 16,
+  "meters": {
+    "alloc_bytes": {
+      "floor": 50505376,
+      "per_byte": 6166.712576312576,
+      "abs_max": 202021504,
+      "mode": "absolute"
+    },
+    "mallocs": {
+      "floor": 16019,
+      "per_byte": 1.9559218559218559,
+      "abs_max": 64076,
+      "mode": "absolute"
+    }
+  }
+}

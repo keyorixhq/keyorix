@@ -186,6 +186,8 @@ scripts/metrics/surfacewalk/startup.go (os.Create)	file_write	scripts/metrics/su
 scripts/migrate/rssrun/main.go (os.Create)	file_write	scripts/migrate/rssrun	1
 scripts/migrate/rssrun/main.go (os.WriteFile)	file_write	scripts/migrate/rssrun	1
 scripts/mutation-testing/survivor-fuzz/mutate/main.go (os.WriteFile)	file_write	scripts/mutation-testing/survivor-fuzz/mutate	2
+scripts/powercut-modes/nbddisk/main.go (os.OpenFile)	file_write	scripts/powercut-modes/nbddisk	3
+scripts/powercut-modes/syncpull/main.go (os.Create)	file_write	scripts/powercut-modes/syncpull	1
 scripts/powercut-pg/main.go (os.OpenFile)	file_write	scripts/powercut-pg	1
 scripts/powercut/main.go (os.OpenFile)	file_write	scripts/powercut	1
 scripts/powercut/main.go (os.WriteFile)	file_write	scripts/powercut	1

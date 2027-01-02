@@ -1,0 +1,1 @@
+TestNoTautologicalBranchGuard	internal/guardrules	#6520	new DEAD-BRANCH-1 guard over every .go file for a literal true/false directly beside && or ||; report-only until the first green nightly on main
