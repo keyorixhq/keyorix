@@ -49,7 +49,7 @@ func requireWith(t testing.TB, probe func() error, getenv func(string) string) {
 	if getenv("CI") == "true" || getenv(EnvRequire) == "1" {
 		t.Fatalf("%s; refusing to skip because CI=true or %s=1, the CI Postgres role must be a superuser", msg, EnvRequire)
 	}
-	t.Skip(msg + " (set " + EnvRequire + "=1 to make this a failure)")
+	t.Skip(msg + " (skipped here, run for real by CI's test-suite job, whose postgres:16 role is a superuser; set " + EnvRequire + "=1 to make this a failure)")
 }
 
 var (

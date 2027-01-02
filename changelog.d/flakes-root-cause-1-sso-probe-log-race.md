@@ -1,0 +1,2 @@
+### Testing
+- **SSO discovery-log test no longer races its own IdP stub.** The test captured the process-wide logger in a plain buffer while the stub's TLS server, whose certificate the client refuses, logged the refused handshake into the same logger from its connection goroutine. The stub now has its own discarding error logger and the capture buffer is guarded by a mutex; the assertions are unchanged.
