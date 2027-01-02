@@ -190,6 +190,102 @@ func TestRunInviteList_AcceptedInviteeGetsMembershipHint(t *testing.T) {
 	}
 }
 
+// inviteHintServer serves the invitations and the memberships list; memberships == ""
+// answers 403 (a caller without roles.assign on the project).
+func inviteHintServer(t *testing.T, invitations, memberships string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/projects":
+			_, _ = fmt.Fprint(w, `{"data":{"projects":[{"id":1,"name":"test-project"}]}}`)
+		case r.URL.Path == "/api/v1/projects/1/invitations":
+			_, _ = fmt.Fprint(w, invitations)
+		case r.URL.Path == "/api/v1/projects/1/memberships" && memberships != "":
+			_, _ = fmt.Fprint(w, memberships)
+		case r.URL.Path == "/api/v1/projects/1/memberships":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = fmt.Fprint(w, `{"error":"Forbidden","message":"forbidden"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func runInviteListHint(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	setPATCreds(t, srv)
+	inviteListProject = "test-project"
+	t.Cleanup(func() { inviteListProject, inviteListFormat = "", outputTable })
+	return captureStdout(t, func() {
+		if err := runInviteList(inviteListCmd, nil); err != nil {
+			t.Fatalf("runInviteList: %v", err)
+		}
+	})
+}
+
+const hintInvitations = `{"data":{"invitations":[` +
+	`{"ID":3,"Email":"bob@example.test","invitee_email":"bob@example.test","Role":"editor","State":"accepted","membership_state":"accepted"},` +
+	`{"ID":4,"Email":"eve@example.test","invitee_email":"eve@example.test","Role":"editor","State":"accepted","membership_state":"accepted"}]}}`
+
+// With the memberships list the hint is exact: it names the accepted invitee whose
+// membership is still onboarding and the one command that advances it, and leaves out
+// the invitee whose membership is already active.
+func TestRunInviteList_ExactHintFromMembershipState(t *testing.T) {
+	srv := inviteHintServer(t, hintInvitations, `{"data":{"memberships":[`+
+		`{"ID":7,"UserID":12,"State":"invited","membership_state":"invited","user_email":"BOB@example.test"},`+
+		`{"ID":8,"UserID":13,"State":"active","membership_state":"active","user_email":"eve@example.test"}]}}`)
+	out := runInviteListHint(t, srv)
+
+	if !containsAll(out, "bob@example.test", `keyorix project membership advance "test-project" 7 --to verify`) {
+		t.Fatalf("want the exact advance command for bob's membership 7, got: %q", out)
+	}
+	if strings.Contains(out, "--state invited") {
+		t.Fatalf("every accepted invitee was matched: no generic hint, got: %q", out)
+	}
+	if strings.Count(out, "advance") != 1 {
+		t.Fatalf("eve is active and must not get an advance line, got: %q", out)
+	}
+}
+
+// Everyone accepted is already active: nothing to do, so no hint at all.
+func TestRunInviteList_NoHintWhenEveryAcceptedMembershipIsActive(t *testing.T) {
+	srv := inviteHintServer(t, hintInvitations, `{"data":{"memberships":[`+
+		`{"ID":7,"UserID":12,"State":"active","membership_state":"active","user_email":"bob@example.test"},`+
+		`{"ID":8,"UserID":13,"State":"active","membership_state":"active","user_email":"eve@example.test"}]}}`)
+	if out := runInviteListHint(t, srv); strings.Contains(out, "membership") {
+		t.Fatalf("all memberships active, no hint expected; got: %q", out)
+	}
+}
+
+// An accepted invitee that cannot be matched (no user_email because the caller lacks
+// users.read, or the memberships list is refused) keeps the generic pointer.
+func TestRunInviteList_UnmatchedOrRefusedKeepsGenericHint(t *testing.T) {
+	for name, memberships := range map[string]string{
+		"no user_email": `{"data":{"memberships":[{"ID":7,"UserID":12,"State":"invited","membership_state":"invited"}]}}`,
+		"refused":       "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := runInviteListHint(t, inviteHintServer(t, hintInvitations, memberships))
+			if !strings.Contains(out, `keyorix project membership list "test-project" --state invited`) || strings.Contains(out, "advance") {
+				t.Fatalf("want the generic hint only, got: %q", out)
+			}
+		})
+	}
+}
+
+// The table reads invitee_email and membership_state: a pending invitation past its TTL
+// arrives as membership_state expired and is listed so (and is not "accepted").
+func TestRunInviteList_TableReadsInviteeEmailAndMembershipState(t *testing.T) {
+	srv := inviteHintServer(t, `{"data":{"invitations":[{"ID":5,"Email":"old@example.test","invitee_email":"new@example.test","Role":"editor","State":"pending","membership_state":"expired"}]}}`, "")
+	out := runInviteListHint(t, srv)
+	if !containsAll(out, "new@example.test", "expired") || strings.Contains(out, "old@example.test") || strings.Contains(out, "pending") {
+		t.Fatalf("want invitee_email and membership_state in the row, got: %q", out)
+	}
+}
+
 func TestRunInviteList_PendingOnlyHasNoMembershipHint(t *testing.T) {
 	srv := inviteTestServer(t, "/api/v1/projects/1/invitations", http.MethodGet, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
