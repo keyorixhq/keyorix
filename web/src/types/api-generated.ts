@@ -6550,6 +6550,39 @@ export interface components {
             AcceptedAt?: string | null;
             /** Format: date-time */
             RevokedAt?: string | null;
+            /**
+             * @description Same value as State (a pending invitation past its TTL is listed as expired). Added so list clients read one field name on invitations and memberships.
+             * @enum {string}
+             */
+            membership_state?: "pending" | "accepted" | "revoked" | "expired";
+            /** @description Same value as Email. */
+            invitee_email?: string;
+        };
+        /** @description A project membership row as listed by GET /projects/{id}/memberships (ADR-022, internal/storage/models.ProjectMembership). The model has no `json:` tags, so the first group of keys are the bare Go field names; membership_state and user_email are additive snake_case fields. */
+        ProjectMembership: {
+            ID?: number;
+            ProjectID?: number;
+            UserID?: number;
+            Role?: string;
+            /** @enum {string} */
+            State?: "invited" | "identity_verified" | "provisioned" | "active" | "revoked";
+            InvitedBy?: number;
+            InvitedByMachineIdentityID?: number;
+            /** Format: date-time */
+            InvitedAt?: string;
+            /** Format: date-time */
+            ActivatedAt?: string | null;
+            /** Format: date-time */
+            RevokedAt?: string | null;
+            /** Format: date-time */
+            UpdatedAt?: string;
+            /**
+             * @description Same value as State.
+             * @enum {string}
+             */
+            membership_state?: "invited" | "identity_verified" | "provisioned" | "active" | "revoked";
+            /** @description The member's email. Present only when the caller holds users.read at the project's scope; omitted (not an error) otherwise, and for a user with no live account. */
+            user_email?: string;
         };
         /** @description Outcome of provisioning and delivering a setup/accept link (ADR-028, internal/core.ProvisionSetupResult). */
         ProvisionSetupResult: {
@@ -9037,7 +9070,13 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        data?: {
+                            memberships?: components["schemas"]["ProjectMembership"][];
+                        };
+                    };
+                };
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
