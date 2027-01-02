@@ -179,10 +179,16 @@ The status of every runbook gap, with the command or test that proves it, is in
   still in the database; they do not detect the restore of the whole database to an earlier
   consistent point (a snapshot, an older dump, point-in-time recovery) made while no server runs:
   the events written after that point are gone without trace, and the next checkpoint certifies
-  the shorter trail. On SQLite the server's next checkpoint reads the witness file and, when it
-  certifies more than the database (an older copy of the file put back), leaves it in place and
-  records a verification failure, so the status and `keyorix-server admin verify-audit` on the
-  configured database read `BROKEN`; a `--db` copy is not compared with it. The host witness file (`.audit-highwater-witness`) that the server keeps up to date
+  the shorter trail. On SQLite the server reads the witness file when it starts (before it serves
+  requests) and at every checkpoint write and, when it certifies more than the database (an older
+  copy of the file put back, or committed transactions lost from a damaged write-ahead log), leaves
+  it in place and records a verification failure, so the status and `keyorix-server admin
+  verify-audit` on the configured database read `BROKEN`; a `--db` copy is not compared with it.
+  `BROKEN` does not stop the server or refuse requests: it is the status, the
+  `keyorix_audit_verify_failure_recorded` metric, a `system.audit_chain_verification_failed` event
+  and a `SECURITY` log line, and acting on it is the operator's call
+  ([audit-chain-break-runbook.md](audit-chain-break-runbook.md)). Changes committed after the last
+  checkpoint are in no witness, so losing only those is not detected this way. The host witness file (`.audit-highwater-witness`) that the server keeps up to date
   exists only for SQLite installs (`wireAuditHighWaterWitness` sets it for `storage.type` `local`
   or `sqlite`, next to the database file). On PostgreSQL, `admin restore` anchors a witness at the
   directory of the first key file, but only a restore writes it: the running server never advances

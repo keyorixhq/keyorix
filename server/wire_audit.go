@@ -84,6 +84,14 @@ func wireAuditHighWaterWitness(cw *coreWiring) error {
 		if _, err := coreService.MirrorAuditWitnessAfterKeyChange(context.Background()); err != nil {
 			log.Printf("audit high-water: %v", err)
 		}
+		// Compare the database with the witness before serving, not only at the
+		// next checkpoint write (a schedule interval later): a database that
+		// came back behind it reads broken from the start.
+		if !cfg.AuditCheckpoints.Disabled {
+			if _, err := coreService.CheckAuditWitnessAtStart(context.Background()); err != nil {
+				log.Printf("WARNING: audit high-water: %v (the next checkpoint compares again)", err)
+			}
+		}
 	}
 	return nil
 }
