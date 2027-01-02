@@ -25,12 +25,13 @@ var (
 
 // series is one server's collect.tsv, restricted to its window.
 type series struct {
-	name   string
-	cols   map[string]int
-	rows   [][]float64 // NaN where the sample was missing ("-")
-	events []event
-	load   map[int64]map[string]int // minute -> load outcome class -> count
-	breaks []int64
+	name    string
+	cols    map[string]int
+	rows    [][]float64 // NaN where the sample was missing ("-")
+	events  []event
+	load    map[int64]map[string]int // minute -> load outcome class -> count
+	traffic [3]float64               // generator bytes in, bytes out, connections opened in the window
+	breaks  []int64
 }
 
 type event struct {
@@ -256,6 +257,19 @@ func loadSeries(name, dir, loadDir string, w [2]int64) (*series, error) {
 			}
 		}
 	}
+	if b, err := os.ReadFile(filepath.Join(loadDir, name, "traffic.tsv")); err == nil { // #nosec G304 -- operator-chosen data dir
+		for l := range strings.Lines(string(b)) {
+			fl := strings.Split(strings.TrimRight(l, "\n"), "\t")
+			m, err := strconv.ParseInt(fl[0], 10, 64)
+			if err != nil || len(fl) != 4 || m < t0-60 || m > t1 {
+				continue
+			}
+			for i := range s.traffic {
+				v, _ := strconv.ParseFloat(fl[i+1], 64)
+				s.traffic[i] += v
+			}
+		}
+	}
 	if b, err := os.ReadFile(filepath.Join(loadDir, "breaks.tsv")); err == nil { // #nosec G304 -- operator-chosen data dir
 		for l := range strings.Lines(string(b)) {
 			if ts, err := strconv.ParseInt(strings.SplitN(l, "\t", 2)[0], 10, 64); err == nil && ts >= t0 && ts <= t1 {
@@ -404,6 +418,21 @@ func buildReport(ss []*series, warmup time.Duration, projRate float64) string {
 		g := gs[len(gs)-1]
 		p("- %s: +%s if it follows requests (per-M slope of %s), +%s if it follows time (per-day slope × 14)", col,
 			num(g.perMreq.slope*projRate*14*86400/1e6), ss[len(gs)-1].name, num(g.perDay.slope*14))
+	}
+	p("\n## Traffic between the generator and the server\n")
+	p("TCP payload including TLS records and handshakes, counted on the generator (traffic.tsv); TCP/IP headers add a few percent.\n")
+	p("| server | GB in | GB out | bytes per request (in / out) | connections opened | mean Mbit/s (in + out) | 14 days at the projection rate, GB (in + out) |")
+	p("|---|---|---|---|---|---|---|")
+	for _, s := range ss {
+		tr := s.traffic
+		if tr[0]+tr[1] == 0 {
+			continue
+		}
+		t, req := s.col("ts"), s.col("req_total")
+		n := math.Max(req[len(req)-1]-req[0], 1)
+		secs := math.Max(t[len(t)-1]-t[0], 1)
+		p("| %s | %.3f | %.3f | %.0f / %.0f | %.0f | %.3f | %.1f |", s.name, tr[0]/1e9, tr[1]/1e9, tr[0]/n, tr[1]/n, tr[2],
+			(tr[0]+tr[1])*8/secs/1e6, (tr[0]+tr[1])/n*projRate*14*86400/1e9)
 	}
 	p("\n## Latency, server side (histogram of keyorix_http_request_duration_seconds)\n")
 	p("| server | window | p50 ms | p99 ms | requests |")

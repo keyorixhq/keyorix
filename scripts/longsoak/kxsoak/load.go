@@ -61,6 +61,7 @@ type target struct {
 	rng         *rand.Rand // scheduler goroutine only
 	lanes       []*lane
 	stats       *minuteStats
+	wire        *wire
 	ledger      *lineLog
 	events      *lineLog
 	inflight    chan struct{}
@@ -150,7 +151,8 @@ func newTarget(spec, out string, seed uint64, newConn float64, timeout time.Dura
 	if err != nil {
 		return nil, err
 	}
-	keep, fresh, err := clients(st.CAFile, st.TLSName, timeout)
+	w := &wire{}
+	keep, fresh, err := clients(st.CAFile, st.TLSName, timeout, w)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +167,7 @@ func newTarget(spec, out string, seed uint64, newConn float64, timeout time.Dura
 		name: name, st: st, rate: rate, newConnPct: newConn, keep: keep, fresh: fresh, out: dir, runTag: runTag,
 		rng:      rand.New(rand.NewPCG(s, 0)), // #nosec G404 -- a reproducible request sequence, not a secret
 		stats:    newMinuteStats(),
+		wire:     w,
 		inflight: make(chan struct{}, max(16, int(rate*4))),
 	}
 	for range cap(t.inflight) {
@@ -541,9 +544,11 @@ type agg struct {
 }
 
 type minuteStats struct {
-	mu   sync.Mutex
-	ops  map[string]*agg
-	file *lineLog
+	mu      sync.Mutex
+	ops     map[string]*agg
+	file    *lineLog
+	traffic *lineLog
+	last    [3]int64 // wire totals at the previous flush: in, out, conns
 }
 
 func newMinuteStats() *minuteStats { return &minuteStats{ops: map[string]*agg{}} }
@@ -568,6 +573,10 @@ func (m *minuteStats) flushLoop(ctx context.Context, t *target) {
 		logf("%s: stats: %v", t.name, err)
 		return
 	}
+	if m.traffic, err = openLineLog(filepath.Join(t.out, "traffic.tsv"), 0); err != nil {
+		logf("%s: stats: %v", t.name, err)
+		return
+	}
 	for {
 		now := time.Now()
 		select {
@@ -581,7 +590,8 @@ func (m *minuteStats) flushLoop(ctx context.Context, t *target) {
 
 // flush writes one line per op for the minute that just ended:
 // unix_minute op count ok p50_ms p99_ms classes(k=v,...)
-func (m *minuteStats) flush(_ *target, now time.Time) {
+// and one traffic line: unix_minute bytes_in bytes_out connections_opened.
+func (m *minuteStats) flush(t *target, now time.Time) {
 	m.mu.Lock()
 	ops := m.ops
 	m.ops = map[string]*agg{}
@@ -590,6 +600,9 @@ func (m *minuteStats) flush(_ *target, now time.Time) {
 		return
 	}
 	minute := now.Add(-time.Second).Truncate(time.Minute).Unix()
+	cur := [3]int64{t.wire.in.Load(), t.wire.out.Load(), t.wire.conns.Load()}
+	m.traffic.write(fmt.Sprintf("%d\t%d\t%d\t%d", minute, cur[0]-m.last[0], cur[1]-m.last[1], cur[2]-m.last[2]))
+	m.last = cur
 	names := make([]string, 0, len(ops))
 	for n := range ops {
 		names = append(names, n)

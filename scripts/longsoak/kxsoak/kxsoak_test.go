@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/xml"
+	"io"
 	"math"
+	"net"
 	"strings"
 	"testing"
 )
@@ -129,5 +132,47 @@ func TestPlotSVG_WellFormed(t *testing.T) {
 	}
 	if !strings.Contains(s, "stroke-dasharray") || !strings.Contains(s, "&lt;kb&gt;") {
 		t.Fatal("re-walk mark or escaped title missing")
+	}
+}
+
+// TestWireCounts checks that the traffic counter sees every byte both ways
+// and every connection it dials.
+func TestWireCounts(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				buf := make([]byte, 100)
+				if _, err := io.ReadFull(c, buf); err == nil {
+					_, _ = c.Write(buf[:40])
+				}
+			}()
+		}
+	}()
+	var w wire
+	for range 2 {
+		c, err := w.dial(context.Background(), "tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Write(make([]byte, 100)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(c, make([]byte, 40)); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.Close()
+	}
+	if in, out, n := w.in.Load(), w.out.Load(), w.conns.Load(); in != 80 || out != 200 || n != 2 {
+		t.Fatalf("in=%d out=%d conns=%d, want 80 200 2", in, out, n)
 	}
 }

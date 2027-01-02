@@ -29,8 +29,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 )
 
@@ -107,15 +109,49 @@ func tlsConfig(caFile, name string) (*tls.Config, error) {
 }
 
 // clients returns a keep-alive client and one that opens a new connection
-// (full TLS handshake, no session cache) for every request.
-func clients(caFile, name string, timeout time.Duration) (keep, fresh *http.Client, err error) {
+// (full TLS handshake, no session cache) for every request. w, when not nil,
+// counts the traffic of both.
+func clients(caFile, name string, timeout time.Duration, w *wire) (keep, fresh *http.Client, err error) {
 	tc, err := tlsConfig(caFile, name)
 	if err != nil {
 		return nil, nil, err
 	}
 	kt := &http.Transport{TLSClientConfig: tc, MaxIdleConnsPerHost: 32, IdleConnTimeout: 90 * time.Second}
 	ft := &http.Transport{TLSClientConfig: tc.Clone(), DisableKeepAlives: true}
+	if w != nil {
+		kt.DialContext, ft.DialContext = w.dial, w.dial
+	}
 	return &http.Client{Transport: kt, Timeout: timeout}, &http.Client{Transport: ft, Timeout: timeout}, nil
+}
+
+// wire counts the bytes on the generator's TCP connections, TLS records and
+// handshakes included (TCP/IP headers are not), and the connections opened.
+type wire struct{ in, out, conns atomic.Int64 }
+
+func (w *wire) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	w.conns.Add(1)
+	return &countedConn{Conn: c, w: w}, nil
+}
+
+type countedConn struct {
+	net.Conn
+	w *wire
+}
+
+func (c *countedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.w.in.Add(int64(n))
+	return n, err
+}
+
+func (c *countedConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.w.out.Add(int64(n))
+	return n, err
 }
 
 type api struct {

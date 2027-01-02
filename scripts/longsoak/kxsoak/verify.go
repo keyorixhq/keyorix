@@ -129,7 +129,7 @@ func runVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	keep, _, err := clients(st.CAFile, st.TLSName, 60*time.Second)
+	keep, _, err := clients(st.CAFile, st.TLSName, 60*time.Second, nil)
 	if err != nil {
 		return err
 	}

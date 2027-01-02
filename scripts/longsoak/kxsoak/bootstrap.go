@@ -35,7 +35,7 @@ func runBootstrap(args []string) error {
 	if adminPass == "" || bootTok == "" {
 		return errors.New("KXS_ADMIN_PASSWORD and KXS_BOOTSTRAP_TOKEN must be set (install.sh generates them)")
 	}
-	keep, _, err := clients(*caFile, *tlsName, 60*time.Second)
+	keep, _, err := clients(*caFile, *tlsName, 60*time.Second, nil)
 	if err != nil {
 		return err
 	}
