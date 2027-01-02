@@ -126,6 +126,8 @@ when the membership becomes `active`. `keyorix invite list` ends with a reminder
 server in `allowlist` mode: `list`, one step at a time, `--through`, the 409 and an unknown user;
 the email-link accept step was not run.)
 
+The API lists carry the state and the address directly: `GET /api/v1/projects/<project-id>/memberships` rows have `membership_state` and `user_email` (the email only for a caller with `users.read` on the project), and `GET .../invitations` rows have `membership_state` and `invitee_email`.
+
 With `membership.validation_mode: open` (a config-only change, then restart) the steps above
 are not needed: accepting the invitation grants the role at once. Run: after `invite send` and
 the invitee's `POST /auth/setup/consume`, `invite list` showed `accepted` and

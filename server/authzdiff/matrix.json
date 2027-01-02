@@ -2964,7 +2964,11 @@
       "secret_reading": false,
       "core_entries": [
         "ListProjectMemberships",
+        "ProjectListUserEmails",
         "StaleInvites"
+      ],
+      "guard_reach": [
+        "Authorize"
       ]
     },
     {
