@@ -12,8 +12,10 @@ package edge
 //   - pin the directives an unattended device depends on, so removing one fails
 //     a test instead of a site.
 //
-// Not covered, and said so in the files themselves: booting under a real
-// systemd or launchd (pending the e2e VM / a real device).
+// Not covered here: booting under a real systemd or launchd. The systemd unit
+// was booted on Debian 13 (systemd 257) in a virtual machine (docs/edge-deployment.md);
+// that boot found the credential mode TestSystemdUnit_CredentialAsSystemdHandsItOver
+// now pins. The launchd plist has not been booted.
 
 import (
 	"encoding/xml"
@@ -165,10 +167,22 @@ func TestSystemdUnit_ExecStartBootsAndRestarts(t *testing.T) {
 	dir := t.TempDir()
 	credDir := t.TempDir()
 	const passphrase = "edge-unit-test-passphrase-0123456789"
-	// A real credential file ends with a newline (and systemd makes it 0400); the server must cope.
-	if err := os.WriteFile(filepath.Join(credDir, "master-password"), []byte(passphrase+"\n"), 0o400); err != nil {
+	// A real credential file ends with a newline; the server must cope. systemd
+	// makes it root-owned 0440 in a root-owned 0500 directory for a service with
+	// User=. Only a root test run can make that file for the child process; as an
+	// ordinary user the file is the user's own and must then be 0400 (the
+	// root-owned 0440 layout is TestSystemdUnit_CredentialAsSystemdHandsItOver).
+	credMode := os.FileMode(0o400)
+	if os.Geteuid() == 0 {
+		credMode = 0o440
+	}
+	if err := os.WriteFile(filepath.Join(credDir, "master-password"), []byte(passphrase+"\n"), credMode); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(credDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(credDir, 0o700) })
 
 	baseEnv := []string{"HOME=" + dir, "PATH=/usr/bin:/bin"}
 	if tmp := os.Getenv("TMPDIR"); tmp != "" {
