@@ -137,6 +137,27 @@ func TestPlotSVG_WellFormed(t *testing.T) {
 
 // TestWireCounts checks that the traffic counter sees every byte both ways
 // and every connection it dials.
+// A fixed four lanes dropped a quarter of the writes at a heavy rate whose
+// writes took about 250 ms: each lane must carry at most one write a second.
+func TestLaneCountKeepsUpWithWrites(t *testing.T) {
+	w, total := 0, 0
+	for _, k := range mix {
+		total += k.weight
+		if k.write {
+			w += k.weight
+		}
+	}
+	for _, rate := range []float64{1, 20, 168, 500} {
+		n := laneCount(rate, 200)
+		if perLane := rate * float64(w) / float64(total) / float64(n); perLane > 1 || n < 4 {
+			t.Errorf("rate %v: %d lanes, %.2f writes/s per lane; want at least 4 lanes and at most 1 write/s each", rate, n, perLane)
+		}
+	}
+	if n := laneCount(500, 10); n != 10 {
+		t.Errorf("pool of 10: %d lanes, want 10 (a lane without pool secrets)", n)
+	}
+}
+
 func TestWireCounts(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

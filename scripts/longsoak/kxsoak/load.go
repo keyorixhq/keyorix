@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -49,7 +50,23 @@ var mix = []opKind{
 	{name: "denied_token", weight: 2, expect: []int{http.StatusUnauthorized, http.StatusTooManyRequests}},
 }
 
-const nLanes = 4
+// laneCount sizes the write lanes. A lane writes one request at a time, so
+// with a fixed count a server that answers writes slower than the lane's share
+// of the write rate fills the lane's queue and writes are dropped as
+// "saturated": the mix is then not the one offered. One write per second per
+// lane tolerates a write latency up to about a second. Each lane owns its own
+// pool secrets, so there are never more lanes than pool secrets.
+func laneCount(rate float64, pool int) int {
+	w, total := 0, 0
+	for _, k := range mix {
+		total += k.weight
+		if k.write {
+			w += k.weight
+		}
+	}
+	n := max(4, int(math.Ceil(rate*float64(w)/float64(total))))
+	return max(1, min(n, pool))
+}
 
 type target struct {
 	name        string
@@ -179,11 +196,12 @@ func newTarget(spec, out string, seed uint64, newConn float64, timeout time.Dura
 	if t.events, err = openLineLog(filepath.Join(dir, "events.tsv"), 200); err != nil {
 		return nil, err
 	}
-	for i := range nLanes {
+	lanes := laneCount(rate, len(st.Pool))
+	for i := range lanes {
 		l := &lane{t: t, id: i, q: make(chan string, 256),
 			rng: rand.New(rand.NewPCG(s, uint64(i)+1))} // #nosec G404 -- reproducible values, test data only
 		for j, p := range st.Pool {
-			if j%nLanes == i {
+			if j%lanes == i {
 				l.pool = append(l.pool, p)
 			}
 		}
@@ -224,7 +242,7 @@ func (t *target) schedule(ctx context.Context) {
 		tok := t.st.MachineTokens[t.rng.IntN(len(t.st.MachineTokens))]
 		sec := t.st.Pool[t.rng.IntN(len(t.st.Pool))].ID
 		if k.write {
-			l := t.lanes[t.rng.IntN(nLanes)]
+			l := t.lanes[t.rng.IntN(len(t.lanes))]
 			select {
 			case l.q <- k.name:
 			default:
