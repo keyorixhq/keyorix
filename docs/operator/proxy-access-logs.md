@@ -22,8 +22,8 @@ wins:
 
 | Request URI or Referer | Logged as |
 | --- | --- |
-| `/auth/setup/consume` (the token is in the POST body) | unchanged |
-| anything after the first `/auth/setup/`: an old setup link, and also `/auth/setup/describe` | `/auth/setup/[MASKED]` (the query is dropped too) |
+| `/auth/setup/consume` and `/auth/setup/describe` (the token is in the POST body) | unchanged |
+| anything else after the first `/auth/setup/`: an old setup link | `/auth/setup/[MASKED]` (the query is dropped too) |
 | the query of any `/auth/sso/...` or `/auth/saml/...` URL | `<path>?[MASKED]` |
 | the query of any URL with a `code`, `state` or `*token` parameter | `<path>?[MASKED]` |
 | everything else | unchanged |
@@ -38,8 +38,7 @@ Example, OIDC callback:
 in the path or query, and their fragment never reaches the proxy; they are logged unchanged.
 
 Matching ignores case. Over-masking is deliberate: an unrelated `?postcode=` query is
-masked as well, and `POST /auth/setup/describe` is logged as `/auth/setup/[MASKED]` although
-its token is in the body. That loses only the endpoint name in the log line.
+masked as well.
 
 Proof: `TestWebNginxConfAccessLogMasked` and `TestHelmWebNginxAccessLogMasked`
 (`deploy/nginx_access_log_mask_test.go`) read the maps and the log format from both
