@@ -25,9 +25,9 @@ func FuzzJWKSTransportEgressParity(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	tr, ok := r.client.Transport.(*http.Transport)
+	tr, ok := r.clients["i"].Transport.(*http.Transport)
 	if !ok {
-		f.Fatalf("the JWKS client's transport is %T, not the guarded *http.Transport", r.client.Transport)
+		f.Fatalf("the JWKS client's transport is %T, not the guarded *http.Transport", r.clients["i"].Transport)
 	}
 	egressref.Run(f, "oidcverify.jwksEgressTransport",
 		func() egressref.DialFunc { return tr.DialContext },
@@ -43,9 +43,9 @@ func FuzzJWKSResolverRebinding(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	tr, ok := r.client.Transport.(*http.Transport)
+	tr, ok := r.clients["i"].Transport.(*http.Transport)
 	if !ok {
-		f.Fatalf("the JWKS client's transport is %T, not the guarded *http.Transport", r.client.Transport)
+		f.Fatalf("the JWKS client's transport is %T, not the guarded *http.Transport", r.clients["i"].Transport)
 	}
 	egressref.RunRebind(f, func() egressref.DialFunc { return tr.DialContext }, egressref.LinkLocalTier)
 }

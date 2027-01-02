@@ -39,7 +39,9 @@ func DefaultIntegrations(cfg *config.Config, coreService *core.KeyorixCore) erro
 	if err := wireCheckpointNotary(cfg, coreService); err != nil {
 		return err
 	}
-	wireHumanSSO(cfg, coreService)
+	if err := wireHumanSSO(cfg, coreService); err != nil {
+		return err
+	}
 	if err := wireBackendRotation(cfg, coreService); err != nil {
 		return err
 	}

@@ -9,6 +9,8 @@ package oidcverify
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,7 +82,12 @@ const jwksStaleGrace = 10 * time.Minute
 // HTTPJWKSResolver implements JWKSResolver by fetching each issuer's jwks_uri.
 type HTTPJWKSResolver struct {
 	jwksURIs map[string]string // issuer -> jwks_uri (operator-configured)
-	client   *http.Client
+	// clients holds one HTTP client per issuer, built once by the constructor.
+	// An issuer with an operator CA bundle (ADR-075 Decision 1) gets its own
+	// transport whose roots are the system roots plus that bundle; every other
+	// issuer's client uses jwksEgressTransport (system roots only). A bundle
+	// therefore widens trust for its own issuer's JWKS fetch and nothing else.
+	clients map[string]*http.Client
 
 	// group collapses concurrent fetches for the same issuer into one outbound
 	// request, so a burst of unknown-kid tokens (see jwksMinRefetchInterval) can't
@@ -132,21 +139,52 @@ func (e *jwksEntry) deadline(kid string) time.Time {
 // plaintext — a MITM on an http jwks_uri could swap the keys and forge federation
 // tokens. http is permitted only for loopback hosts (local development/testing).
 func NewHTTPJWKSResolver(jwksURIs map[string]string) (*HTTPJWKSResolver, error) {
+	return NewHTTPJWKSResolverWithRoots(jwksURIs, nil)
+}
+
+// NewHTTPJWKSResolverWithRoots is NewHTTPJWKSResolver with per-issuer TLS roots:
+// roots[issuer], when non-nil, is the complete root pool for that issuer's JWKS
+// fetch (the caller builds it as the system roots plus the operator's bundle,
+// cabundle.AddedToSystemRoots). An issuer absent from roots uses the system
+// roots. A roots entry for an issuer with no jwks_uri is refused: it would be a
+// bundle that silently applies to nothing.
+func NewHTTPJWKSResolverWithRoots(jwksURIs map[string]string, roots map[string]*x509.CertPool) (*HTTPJWKSResolver, error) {
 	for issuer, uri := range jwksURIs {
 		if err := validateJWKSScheme(uri); err != nil {
 			return nil, fmt.Errorf("issuer %q: %w", issuer, err)
 		}
 	}
+	for issuer := range roots {
+		if _, ok := jwksURIs[issuer]; !ok {
+			return nil, fmt.Errorf("issuer %q has CA roots but no jwks_uri", issuer)
+		}
+	}
+	clients := make(map[string]*http.Client, len(jwksURIs))
+	for issuer := range jwksURIs {
+		clients[issuer] = newJWKSClient(roots[issuer])
+	}
 	return &HTTPJWKSResolver{
-		jwksURIs: jwksURIs,
-		client: &http.Client{
-			Timeout:       10 * time.Second,
-			Transport:     jwksEgressTransport,
-			CheckRedirect: noCrossOriginRedirect,
-		},
+		jwksURIs:         jwksURIs,
+		clients:          clients,
 		cache:            map[string]*jwksEntry{},
 		lastFetchAttempt: map[string]time.Time{},
 	}, nil
+}
+
+// newJWKSClient builds one issuer's client. roots == nil keeps the shared
+// jwksEgressTransport; otherwise the transport is a clone of it (same link-local
+// dial guard, proxy and pooling) whose TLS roots are exactly roots.
+func newJWKSClient(roots *x509.CertPool) *http.Client {
+	tr := jwksEgressTransport
+	if roots != nil {
+		tr = jwksEgressTransport.Clone()
+		tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	}
+	return &http.Client{
+		Timeout:       10 * time.Second,
+		Transport:     tr,
+		CheckRedirect: noCrossOriginRedirect,
+	}
 }
 
 // noCrossOriginRedirect rejects a redirect that changes host or downgrades the
@@ -279,7 +317,7 @@ func (r *HTTPJWKSResolver) Key(ctx context.Context, issuer, kid string) (any, er
 // callers for the same issuer into a single outbound request via singleflight.
 func (r *HTTPJWKSResolver) fetchAndCache(ctx context.Context, issuer, jwksURI string) (map[string]any, error) {
 	v, err, _ := r.group.Do(issuer, func() (any, error) {
-		keys, unparsed, err := r.fetch(ctx, jwksURI)
+		keys, unparsed, err := r.fetch(ctx, issuer, jwksURI)
 		if err != nil {
 			return nil, err
 		}
@@ -331,12 +369,16 @@ func carryOver(prev *jwksEntry, keys map[string]any, unparsed map[string]bool, n
 // the set lists as signing keys but whose entries all fail to parse (see
 // carryOver). Any error leaves the cache untouched, so the caller falls back to
 // its bounded stale-grace path.
-func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string) (map[string]any, map[string]bool, error) { // NOSONAR -- cognitive complexity, suppress go:S3776
+func (r *HTTPJWKSResolver) fetch(ctx context.Context, issuer, jwksURI string) (map[string]any, map[string]bool, error) { // NOSONAR -- cognitive complexity, suppress go:S3776
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jwksURI, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("jwks request: %w", err)
 	}
-	resp, err := r.client.Do(req)
+	client := r.clients[issuer]
+	if client == nil {
+		return nil, nil, fmt.Errorf("jwks fetch: no client for issuer %q", issuer)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("jwks fetch: %w", err)
 	}
@@ -396,4 +438,16 @@ func (r *HTTPJWKSResolver) fetch(ctx context.Context, jwksURI string) (map[strin
 		}
 	}
 	return out, unparsed, nil
+}
+
+// Probe fetches issuer's JWKS once with that issuer's own client, for
+// `admin validate`: it reports reachability and TLS trust only, never touches
+// the cache, and is not rate-limited (an operator runs it by hand).
+func (r *HTTPJWKSResolver) Probe(ctx context.Context, issuer string) error {
+	jwksURI, ok := r.jwksURIs[issuer]
+	if !ok {
+		return fmt.Errorf("issuer %q is not configured", issuer)
+	}
+	_, _, err := r.fetch(ctx, issuer, jwksURI)
+	return err
 }

@@ -28,11 +28,11 @@ func TestJWKSResolver_HostlessHTTPSNeverDials(t *testing.T) {
 				return // refused at construction: the stronger outcome
 			}
 			var dials atomic.Int32
-			r.client.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			r.clients["i"].Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 				dials.Add(1)
 				return nil, net.ErrClosed
 			}}
-			if _, _, err := r.fetch(context.Background(), f.URL); err == nil {
+			if _, _, err := r.fetch(context.Background(), "i", f.URL); err == nil {
 				t.Fatalf("fetch of %q succeeded", f.URL)
 			}
 			if n := dials.Load(); n != 0 {

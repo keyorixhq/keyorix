@@ -1,6 +1,10 @@
 package core
 
-import "github.com/keyorixhq/keyorix/internal/oidcverify"
+import (
+	"crypto/x509"
+
+	"github.com/keyorixhq/keyorix/internal/oidcverify"
+)
 
 // The federated-JWT verifier (oidc.go's former OIDCVerifier, OIDCTrustedIssuer,
 // JWKSResolver and oidc_jwks.go) lives in internal/oidcverify, a pure leaf: no
@@ -25,6 +29,11 @@ func NewOIDCVerifier(issuers []OIDCTrustedIssuer, jwks JWKSResolver) (*OIDCVerif
 // NewHTTPJWKSResolver is oidcverify.NewHTTPJWKSResolver.
 func NewHTTPJWKSResolver(jwksURIs map[string]string) (*HTTPJWKSResolver, error) {
 	return oidcverify.NewHTTPJWKSResolver(jwksURIs)
+}
+
+// NewHTTPJWKSResolverWithRoots is oidcverify.NewHTTPJWKSResolverWithRoots.
+func NewHTTPJWKSResolverWithRoots(jwksURIs map[string]string, roots map[string]*x509.CertPool) (*HTTPJWKSResolver, error) {
+	return oidcverify.NewHTTPJWKSResolverWithRoots(jwksURIs, roots)
 }
 
 // Read by core's JWT tests.

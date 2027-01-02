@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -54,9 +56,23 @@ var oidcDiscoveryTransport = func() *http.Transport {
 // guard, and up to 10 redirects followed, including a 307 that resends the POST
 // (code, PKCE verifier, client credentials) to another origin.
 func ssoIdPHTTPClient() *http.Client {
+	return ssoIdPHTTPClientWithRoots(nil)
+}
+
+// ssoIdPHTTPClientWithRoots is ssoIdPHTTPClient for one provider with an
+// operator CA bundle (ADR-075 Decision 1): roots is the system roots plus that
+// bundle, set on a clone of oidcDiscoveryTransport (same dial guard, proxy and
+// pooling). nil keeps the shared transport and the system roots. The client is
+// built once per provider at start-up and used for that provider only.
+func ssoIdPHTTPClientWithRoots(roots *x509.CertPool) *http.Client {
+	tr := oidcDiscoveryTransport
+	if roots != nil {
+		tr = oidcDiscoveryTransport.Clone()
+		tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	}
 	return &http.Client{
 		Timeout:       10 * time.Second,
-		Transport:     oidcDiscoveryTransport,
+		Transport:     tr,
 		CheckRedirect: noDiscoveryCrossOriginRedirect,
 	}
 }
@@ -72,6 +88,11 @@ func ssoIdPHTTPClient() *http.Client {
 // validateTokenEndpoint; tokenEndpointHosts are the extra hosts the operator
 // listed for it (sso.providers[].token_endpoint_hosts).
 func discoverOIDC(issuer string, tokenEndpointHosts ...string) (*oidcDiscovery, error) {
+	return discoverOIDCWith(ssoIdPHTTPClient(), issuer, tokenEndpointHosts...)
+}
+
+// discoverOIDCWith is discoverOIDC over the provider's own client.
+func discoverOIDCWith(client *http.Client, issuer string, tokenEndpointHosts ...string) (*oidcDiscovery, error) {
 	iss, err := url.Parse(strings.TrimRight(issuer, "/"))
 	if err != nil || iss.Host == "" {
 		return nil, fmt.Errorf("invalid issuer %q", issuer)
@@ -81,7 +102,7 @@ func discoverOIDC(issuer string, tokenEndpointHosts ...string) (*oidcDiscovery, 
 	}
 
 	u := strings.TrimRight(issuer, "/") + "/.well-known/openid-configuration"
-	resp, err := ssoIdPHTTPClient().Get(u) // #nosec G107 -- issuer is operator-configured and https-validated above
+	resp, err := client.Get(u) // #nosec G107 -- issuer is operator-configured and https-validated above
 	if err != nil {
 		return nil, err
 	}
@@ -185,19 +206,27 @@ func noDiscoveryCrossOriginRedirect(req *http.Request, via []*http.Request) erro
 // wireHumanSSO wires human SSO login (OIDC authorization-code flow, and SAML)
 // when configured. Each provider's endpoints are discovered from its issuer; a
 // provider whose discovery fails (or, for SAML, is misconfigured) is skipped
-// with a warning rather than failing startup.
-func wireHumanSSO(cfg *config.Config, coreService *core.KeyorixCore) {
+// with a warning rather than failing startup. An unreadable CA bundle is the
+// exception: it returns an error and stops boot.
+func wireHumanSSO(cfg *config.Config, coreService *core.KeyorixCore) error {
 	sso := cfg.SSO
 	wireSCIMOffboarding(sso, coreService)
 	if !sso.Enabled || len(sso.Providers) == 0 {
-		return
+		return nil
 	}
-	providers, jwks, n := buildSSOProviders(sso)
+	// A bad CA bundle is structural config, not a network condition: it stops
+	// boot (ADR-075 Decision 1) instead of skipping the provider.
+	trust, err := loadIdPTrust(cfg)
+	if err != nil {
+		return fmt.Errorf("identity-provider CA bundle: %w", err)
+	}
+	providers, jwks, n := buildSSOProvidersWithTrust(sso, trust.providers)
 	if n > 0 {
 		coreService.SetSSOProviders(providers, jwks)
 		log.Printf("Human SSO enabled for %d provider(s)", n)
 	}
 	logUnusableSSOProviders(n, len(sso.Providers))
+	return nil
 }
 
 // logUnusableSSOProviders says, once, that some configured providers were
@@ -277,9 +306,18 @@ func ssoProviderNameProblem(name string) string {
 // buildSSOProviders discovers each configured provider and builds the resolved
 // providers + a JWKS resolver over their issuers. A provider that is misconfigured
 // or whose discovery fails is skipped with a warning (it must not block startup).
-func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core.JWKSResolver, int) { // NOSONAR -- cognitive complexity 23, suppress go:S3776
+func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core.JWKSResolver, int) {
+	return buildSSOProvidersWithTrust(sso, nil)
+}
+
+// buildSSOProvidersWithTrust is buildSSOProviders with each provider's CA trust
+// (by provider name; absent = system roots). Each OIDC provider gets one client,
+// built here, for its discovery, JWKS probe and token exchange, and the JWKS
+// resolver gets the same roots for that provider's issuer.
+func buildSSOProvidersWithTrust(sso config.SSOConfig, trust map[string]idpTrust) (map[string]*core.SSOProvider, core.JWKSResolver, int) { // NOSONAR -- cognitive complexity 23, suppress go:S3776
 	providers := map[string]*core.SSOProvider{}
 	jwksURIs := map[string]string{}
+	ssoTrust := map[string]idpTrust{} // issuer -> trust, for the JWKS resolver
 	for i := range sso.Providers {
 		pc := sso.Providers[i]
 		if problem := ssoProviderNameProblem(pc.Name); problem != "" {
@@ -311,12 +349,13 @@ func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core
 			log.Printf("SSO provider %q misconfigured (issuer/client_id/redirect_url required); skipping", pc.Name)
 			continue
 		}
-		disc, err := discoverOIDC(pc.Issuer, pc.TokenEndpointHosts...)
+		client := ssoIdPHTTPClientWithRoots(trust[pc.Name].roots)
+		disc, err := discoverOIDCWith(client, pc.Issuer, pc.TokenEndpointHosts...)
 		if err != nil {
 			log.Printf("SSO provider %q discovery failed: %s; skipping", pc.Name, describeSSOFailure(err))
 			continue
 		}
-		if err := probeJWKS(disc.JWKSURI); err != nil {
+		if err := probeJWKSWith(client, disc.JWKSURI); err != nil {
 			log.Printf("SSO provider %q jwks check failed: %s; the provider stays configured, logins through it fail until the key set is reachable", pc.Name, describeSSOFailure(err))
 		}
 		completeURL, err := ssoCompleteURL(pc.RedirectURL)
@@ -339,7 +378,7 @@ func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core
 				RedirectURL:  pc.RedirectURL,
 				Scopes:       scopes,
 			},
-			HTTPClient:          ssoIdPHTTPClient(),
+			HTTPClient:          client,
 			CompleteURL:         completeURL,
 			AutoProvision:       pc.AutoProvision,
 			DefaultRole:         pc.DefaultRole,
@@ -349,6 +388,7 @@ func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core
 			GroupRoleMap:        pc.GroupRoleMap,
 		}
 		jwksURIs[pc.Issuer] = disc.JWKSURI
+		ssoTrust[pc.Issuer] = trust[pc.Name]
 	}
 	if len(providers) == 0 {
 		return nil, nil, 0
@@ -357,7 +397,7 @@ func buildSSOProviders(sso config.SSOConfig) (map[string]*core.SSOProvider, core
 	if len(jwksURIs) == 0 {
 		return providers, nil, len(providers)
 	}
-	resolver, err := core.NewHTTPJWKSResolver(jwksURIs)
+	resolver, err := core.NewHTTPJWKSResolverWithRoots(jwksURIs, issuerRoots(ssoTrust, jwksURIs))
 	if err != nil {
 		log.Printf("SSO disabled: jwks resolver init failed: %v", err)
 		return nil, nil, 0
