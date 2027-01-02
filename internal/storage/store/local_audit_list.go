@@ -180,7 +180,13 @@ func applyAuditFilter(q *gorm.DB, f *storage.AuditFilter) *gorm.DB {
 		q = q.Where("secret_node_id = ?", *f.SecretID)
 	}
 	if f.Action != nil {
-		q = q.Where("event_type = ?", *f.Action)
+		if partialIndexedAuditEventTypes[*f.Action] {
+			// Inline, so the type's partial index matches (see
+			// partialIndexedAuditEventTypes); a fixed constant, not user input.
+			q = q.Where(auditEventTypeLiteral(*f.Action))
+		} else {
+			q = q.Where("event_type = ?", *f.Action)
+		}
 	}
 	if len(f.Actions) > 0 {
 		q = q.Where("event_type IN ?", f.Actions)

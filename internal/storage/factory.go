@@ -962,6 +962,10 @@ func (f *DefaultStorageFactory) migrateDatabase(db *gorm.DB) error { // NOSONAR 
 		return err
 	}
 
+	if err := createServerReplicas(db); err != nil {
+		return err
+	}
+
 	if err := createSoDPolicies(db, sodExists); err != nil {
 		return err
 	}

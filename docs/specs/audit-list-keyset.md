@@ -86,10 +86,15 @@ on it). Callers that discard the total pass `CountNone`.
 | `idx_audit_events_event_time_id` | `(event_time, id)` | — |
 | `idx_audit_events_project_event_time` | `(project_id, event_time)` | `idx_audit_events_project_id` |
 | `idx_audit_events_secret_event_time` | `(secret_node_id, event_time)` | — |
+| `idx_audit_events_deployment_bound` | `(event_type, event_time, id) WHERE event_type = 'system.audit_deployment_bound'` (partial, EDGE-BOOT-FIX-1) | — |
 | `idx_audit_events_machine_identity_id` | dropped, not replaced: no query filters on `machine_identity_id` | — |
 | `idx_audit_events_machine_event_time` | dropped (PERF-INDEX-1): built by earlier releases, no consumer | — |
 
-The keys grow with time, so inserts append at the right edge of each b-tree.
+The keys grow with time, so inserts append at the right edge of each b-tree. The partial
+index holds only the audit deployment binding markers, which every start reads (newest first);
+an insert of any other event type does not touch it. A planner matches a partial index only to
+the same literal, so `applyAuditFilter` writes that one event type inline instead of as a bound
+parameter (`partialIndexedAuditEventTypes`).
 `models.AuditEvent` drops the two single-column `gorm:"index"` tags, and the three indexes
 are declared once (`store.AuditListIndexes`) and created by code, not by gorm tags. A gorm
 tag would be a plain `CREATE INDEX` inside the migration transaction.

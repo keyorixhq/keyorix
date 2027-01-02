@@ -1,10 +1,10 @@
-## /readyz can report a replica overloaded when the admission limit is on (schema epoch 22)
+## /readyz can report a replica overloaded when the admission limit is on (schema epoch 23)
 
 Nothing changes while `server.admission.enabled` is `false`, the default: `/readyz` still reports
 only whether the database answers.
 
-- The upgrade adds the table `replica_presence` and moves the schema epoch from 21 to 22. The
-  compatibility floor stays 16, so a rolling upgrade from an epoch 16 to 21 binary works; an older
+- The upgrade adds the table `replica_presence` and moves the schema epoch from 22 to 23. The
+  compatibility floor stays 16, so a rolling upgrade from an epoch 16 to 22 binary works; an older
   replica never reads the table and its `/readyz` never reports overloaded. Rolling back to a
   binary below the floor still needs a pre-upgrade backup
   ([upgrade-rollback.md](../operator/upgrade-rollback.md)).

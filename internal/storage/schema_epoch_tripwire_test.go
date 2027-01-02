@@ -78,17 +78,19 @@
 // floor stays 16.
 // 20 -> 21 for projects.keep_versions (INFOSEC-VERSION-RETENTION-1). An older binary
 // never reads it and keeps every version, the default. The floor stays 16.
-// 21 -> 22 for the replica_presence table (ADR-142 section 8, OVERLOAD-SHED-2). An
+// 21 -> 22 for the server_replicas registry table (#6330). An older binary never reads or
+// writes it, so it is simply not in the registry. The floor stays 16.
+// 22 -> 23 for the replica_presence table (ADR-142 section 8, OVERLOAD-SHED-2). An
 // older binary never reads it; its readiness simply never reports overloaded. The
 // floor stays 16.
 package storage
 
 import "testing"
 
-func TestCurrentSchemaEpoch_Is22_SeeADR101(t *testing.T) {
-	if currentSchemaEpoch != 22 {
+func TestCurrentSchemaEpoch_Is23_SeeADR101(t *testing.T) {
+	if currentSchemaEpoch != 23 {
 		t.Fatalf(
-			"currentSchemaEpoch is now %d (expected 22) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
+			"currentSchemaEpoch is now %d (expected 23) -- STOP: docs/adr-101-schema-epoch-compatibility-floor.md "+
 				"requires every bump to also decide minCompatibleSchemaEpoch (additive-and-safe leaves it "+
 				"unchanged; a migration an older binary cannot safely run against raises it to the new epoch). "+
 				"Make that decision in factory.go, THEN update this test's expected value alongside your "+

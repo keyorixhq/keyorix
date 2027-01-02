@@ -102,6 +102,7 @@ var childFKTargets = map[string]string{
 	"*.OwnerMachineIdentityID":           "-",
 	"*.ApproverID":                       "User",
 	"*.SubjectUserID":                    "User",
+	"ServerReplica.ReplicaID":            "-", // the replica's own random identifier (primary key), not a foreign key
 	"SecretNode.ParentID":                "SecretNode",
 	"SecretDependency.DependentSecretID": "SecretNode",
 	"SecretDependency.DependsOnSecretID": "SecretNode",

@@ -457,9 +457,6 @@ column rejection_reason_templates.id INTEGER notnull=0 default=<none> pk=1
 column rejection_reason_templates.name TEXT notnull=1 default=<none> pk=0
 column rejection_reason_templates.reason TEXT notnull=1 default=<none> pk=0
 column rejection_reason_templates.updated_at DATETIME notnull=0 default=<none> pk=0
-column replica_presence.last_seen DATETIME notnull=1 default=<none> pk=0
-column replica_presence.overloaded NUMERIC notnull=1 default=false pk=0
-column replica_presence.replica_id TEXT notnull=0 default=<none> pk=1
 column risk_exceptions.approved NUMERIC notnull=0 default=false pk=0
 column risk_exceptions.approved_at DATETIME notnull=0 default=<none> pk=0
 column risk_exceptions.approved_by INTEGER notnull=0 default=<none> pk=0
@@ -598,6 +595,11 @@ column secret_versions.id INTEGER notnull=0 default=<none> pk=1
 column secret_versions.read_count INTEGER notnull=0 default=<none> pk=0
 column secret_versions.secret_node_id INTEGER notnull=0 default=<none> pk=0
 column secret_versions.version_number INTEGER notnull=0 default=<none> pk=0
+column server_replicas.build_version TEXT notnull=1 default=<none> pk=0
+column server_replicas.last_heartbeat DATETIME notnull=1 default=<none> pk=0
+column server_replicas.replica_id TEXT notnull=0 default=<none> pk=1
+column server_replicas.schema_epoch INTEGER notnull=1 default=<none> pk=0
+column server_replicas.started_at DATETIME notnull=1 default=<none> pk=0
 column sessions.absolute_expires_at DATETIME notnull=0 default=<none> pk=0
 column sessions.created_at DATETIME notnull=0 default=<none> pk=0
 column sessions.expires_at DATETIME notnull=0 default=<none> pk=0
@@ -799,7 +801,6 @@ index idx_project_memberships_project_id on project_memberships: CREATE INDEX `i
 index idx_project_memberships_user_id on project_memberships: CREATE INDEX `idx_project_memberships_user_id` ON `project_memberships`(`user_id`)
 index idx_projects_deleted_at on projects: CREATE INDEX `idx_projects_deleted_at` ON `projects`(`deleted_at`)
 index idx_rejection_reason_templates_name on rejection_reason_templates: CREATE UNIQUE INDEX `idx_rejection_reason_templates_name` ON `rejection_reason_templates`(`name`)
-index idx_replica_presence_last_seen on replica_presence: CREATE INDEX `idx_replica_presence_last_seen` ON `replica_presence`(`last_seen`)
 index idx_risk_exceptions_expires_at on risk_exceptions: CREATE INDEX `idx_risk_exceptions_expires_at` ON `risk_exceptions`(`expires_at`)
 index idx_risk_exceptions_revoked on risk_exceptions: CREATE INDEX `idx_risk_exceptions_revoked` ON `risk_exceptions`(`revoked`)
 index idx_rotation_policies_deleted_at on rotation_policies: CREATE INDEX `idx_rotation_policies_deleted_at` ON `rotation_policies`(`deleted_at`)
@@ -818,6 +819,7 @@ index idx_secret_nodes_owner_machine_identity_id on secret_nodes: CREATE INDEX `
 index idx_secret_templates_name on secret_templates: CREATE UNIQUE INDEX `idx_secret_templates_name` ON `secret_templates`(`name`)
 index idx_secret_version_comments_secret_id on secret_version_comments: CREATE INDEX `idx_secret_version_comments_secret_id` ON `secret_version_comments`(`secret_id`)
 index idx_secret_version_comments_version_id on secret_version_comments: CREATE INDEX `idx_secret_version_comments_version_id` ON `secret_version_comments`(`version_id`)
+index idx_server_replicas_last_heartbeat on server_replicas: CREATE INDEX `idx_server_replicas_last_heartbeat` ON `server_replicas`(`last_heartbeat`)
 index idx_sessions_family_id on sessions: CREATE INDEX `idx_sessions_family_id` ON `sessions`(`family_id`)
 index idx_setup_tokens_invitation_id on setup_tokens: CREATE INDEX `idx_setup_tokens_invitation_id` ON `setup_tokens`(`invitation_id`)
 index idx_setup_tokens_purpose on setup_tokens: CREATE INDEX `idx_setup_tokens_purpose` ON `setup_tokens`(`purpose`)
@@ -908,7 +910,6 @@ table projects
 table rate_limits
 table recovery_key_records
 table rejection_reason_templates
-table replica_presence
 table risk_exceptions
 table role_permissions
 table roles
@@ -924,6 +925,7 @@ table secret_tags
 table secret_templates
 table secret_version_comments
 table secret_versions
+table server_replicas
 table sessions
 table settings
 table setup_tokens

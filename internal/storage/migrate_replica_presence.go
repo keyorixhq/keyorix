@@ -8,7 +8,7 @@ import (
 )
 
 // createReplicaPresence creates the replica_presence table (ADR-142 section 8,
-// schema epoch 22) on a database that does not have it. Additive: no existing
+// schema epoch 23) on a database that does not have it. Additive: no existing
 // table changes, and an older binary never reads it.
 func createReplicaPresence(db *gorm.DB, exists bool) error {
 	if !exists {

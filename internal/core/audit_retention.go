@@ -156,6 +156,9 @@ func (c *KeyorixCore) PurgeAuditLogs(ctx context.Context, cfg AuditLogRetentionC
 		if err := c.refuseWhileAuditRestartUnfinished(ctx, "audit log purge"); err != nil {
 			return nil, err
 		}
+		if err := c.refuseWhileOlderReplicaLive(ctx, "audit log purge"); err != nil {
+			return nil, err
+		}
 		var err error
 		if seals, err = c.purgeWalkGaps(ctx); err != nil {
 			return nil, fmt.Errorf("failed to load the audit seals: %w", err)

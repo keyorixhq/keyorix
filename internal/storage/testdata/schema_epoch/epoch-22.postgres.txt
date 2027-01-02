@@ -457,9 +457,6 @@ column rejection_reason_templates.id bigint nullable=NO default=nextval('rejecti
 column rejection_reason_templates.name text nullable=NO default=<none>
 column rejection_reason_templates.reason text nullable=NO default=<none>
 column rejection_reason_templates.updated_at timestamp with time zone nullable=YES default=<none>
-column replica_presence.last_seen timestamp with time zone nullable=NO default=<none>
-column replica_presence.overloaded boolean nullable=NO default=false
-column replica_presence.replica_id character varying nullable=NO default=<none>
 column risk_exceptions.approved boolean nullable=YES default=false
 column risk_exceptions.approved_at timestamp with time zone nullable=YES default=<none>
 column risk_exceptions.approved_by bigint nullable=YES default=<none>
@@ -598,6 +595,11 @@ column secret_versions.id bigint nullable=NO default=nextval('secret_versions_id
 column secret_versions.read_count bigint nullable=YES default=<none>
 column secret_versions.secret_node_id bigint nullable=YES default=<none>
 column secret_versions.version_number bigint nullable=YES default=<none>
+column server_replicas.build_version text nullable=NO default=<none>
+column server_replicas.last_heartbeat timestamp with time zone nullable=NO default=<none>
+column server_replicas.replica_id text nullable=NO default=<none>
+column server_replicas.schema_epoch bigint nullable=NO default=<none>
+column server_replicas.started_at timestamp with time zone nullable=NO default=<none>
 column sessions.absolute_expires_at timestamp with time zone nullable=YES default=<none>
 column sessions.created_at timestamp with time zone nullable=YES default=<none>
 column sessions.expires_at timestamp with time zone nullable=YES default=<none>
@@ -824,7 +826,6 @@ index idx_project_memberships_project_id on project_memberships: CREATE INDEX id
 index idx_project_memberships_user_id on project_memberships: CREATE INDEX idx_project_memberships_user_id ON project_memberships USING btree (user_id)
 index idx_projects_deleted_at on projects: CREATE INDEX idx_projects_deleted_at ON projects USING btree (deleted_at)
 index idx_rejection_reason_templates_name on rejection_reason_templates: CREATE UNIQUE INDEX idx_rejection_reason_templates_name ON rejection_reason_templates USING btree (name)
-index idx_replica_presence_last_seen on replica_presence: CREATE INDEX idx_replica_presence_last_seen ON replica_presence USING btree (last_seen)
 index idx_risk_exceptions_expires_at on risk_exceptions: CREATE INDEX idx_risk_exceptions_expires_at ON risk_exceptions USING btree (expires_at)
 index idx_risk_exceptions_revoked on risk_exceptions: CREATE INDEX idx_risk_exceptions_revoked ON risk_exceptions USING btree (revoked)
 index idx_rotation_policies_deleted_at on rotation_policies: CREATE INDEX idx_rotation_policies_deleted_at ON rotation_policies USING btree (deleted_at)
@@ -843,6 +844,7 @@ index idx_secret_nodes_owner_machine_identity_id on secret_nodes: CREATE INDEX i
 index idx_secret_templates_name on secret_templates: CREATE UNIQUE INDEX idx_secret_templates_name ON secret_templates USING btree (name)
 index idx_secret_version_comments_secret_id on secret_version_comments: CREATE INDEX idx_secret_version_comments_secret_id ON secret_version_comments USING btree (secret_id)
 index idx_secret_version_comments_version_id on secret_version_comments: CREATE INDEX idx_secret_version_comments_version_id ON secret_version_comments USING btree (version_id)
+index idx_server_replicas_last_heartbeat on server_replicas: CREATE INDEX idx_server_replicas_last_heartbeat ON server_replicas USING btree (last_heartbeat)
 index idx_sessions_family_id on sessions: CREATE INDEX idx_sessions_family_id ON sessions USING btree (family_id)
 index idx_setup_tokens_invitation_id on setup_tokens: CREATE INDEX idx_setup_tokens_invitation_id ON setup_tokens USING btree (invitation_id)
 index idx_setup_tokens_purpose on setup_tokens: CREATE INDEX idx_setup_tokens_purpose ON setup_tokens USING btree (purpose)
@@ -891,7 +893,6 @@ index projects_pkey on projects: CREATE UNIQUE INDEX projects_pkey ON projects U
 index rate_limits_pkey on rate_limits: CREATE UNIQUE INDEX rate_limits_pkey ON rate_limits USING btree (id)
 index recovery_key_records_pkey on recovery_key_records: CREATE UNIQUE INDEX recovery_key_records_pkey ON recovery_key_records USING btree (id)
 index rejection_reason_templates_pkey on rejection_reason_templates: CREATE UNIQUE INDEX rejection_reason_templates_pkey ON rejection_reason_templates USING btree (id)
-index replica_presence_pkey on replica_presence: CREATE UNIQUE INDEX replica_presence_pkey ON replica_presence USING btree (replica_id)
 index risk_exceptions_pkey on risk_exceptions: CREATE UNIQUE INDEX risk_exceptions_pkey ON risk_exceptions USING btree (id)
 index role_permissions_pkey on role_permissions: CREATE UNIQUE INDEX role_permissions_pkey ON role_permissions USING btree (role_id, permission_id)
 index roles_pkey on roles: CREATE UNIQUE INDEX roles_pkey ON roles USING btree (id)
@@ -907,6 +908,7 @@ index secret_tags_pkey on secret_tags: CREATE UNIQUE INDEX secret_tags_pkey ON s
 index secret_templates_pkey on secret_templates: CREATE UNIQUE INDEX secret_templates_pkey ON secret_templates USING btree (id)
 index secret_version_comments_pkey on secret_version_comments: CREATE UNIQUE INDEX secret_version_comments_pkey ON secret_version_comments USING btree (id)
 index secret_versions_pkey on secret_versions: CREATE UNIQUE INDEX secret_versions_pkey ON secret_versions USING btree (id)
+index server_replicas_pkey on server_replicas: CREATE UNIQUE INDEX server_replicas_pkey ON server_replicas USING btree (replica_id)
 index sessions_pkey on sessions: CREATE UNIQUE INDEX sessions_pkey ON sessions USING btree (id)
 index settings_pkey on settings: CREATE UNIQUE INDEX settings_pkey ON settings USING btree (id)
 index setup_tokens_pkey on setup_tokens: CREATE UNIQUE INDEX setup_tokens_pkey ON setup_tokens USING btree (id)
@@ -994,7 +996,6 @@ table projects
 table rate_limits
 table recovery_key_records
 table rejection_reason_templates
-table replica_presence
 table risk_exceptions
 table role_permissions
 table roles
@@ -1010,6 +1011,7 @@ table secret_tags
 table secret_templates
 table secret_version_comments
 table secret_versions
+table server_replicas
 table sessions
 table settings
 table setup_tokens

@@ -148,6 +148,11 @@ func TestAdminCommands_ReadStdinPassphraseBeforeDatabaseLock(t *testing.T) {
 			setBoolFlag(t, &authMigrateDryRun, false)
 			return runAuthMigrate(authMigrateCmd, nil)
 		}},
+		{"validate --decrypt-secrets", func(t *testing.T, _ string) error {
+			setPassphraseSource(t, &validatePassphraseSource, stdin())
+			setBoolFlag(t, &validateDecryptSecrets, true)
+			return runAdminValidate(validateCmd, nil)
+		}},
 		{"backup", func(t *testing.T, dir string) error {
 			setPassphraseSource(t, &backupPassphraseSource, stdin())
 			old := backupOutput

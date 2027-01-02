@@ -23,6 +23,18 @@ func (m *MockStorage) CompareAndSetSystemMetadata(ctx context.Context, key, old 
 	return args.Bool(0), args.Error(1)
 }
 
+func (m *MockStorage) RecordServerReplicaHeartbeat(ctx context.Context, replica *models.ServerReplica) error {
+	return m.Called(ctx, replica).Error(0)
+}
+
+func (m *MockStorage) ListServerReplicasSeenSince(ctx context.Context, since time.Time) ([]models.ServerReplica, error) {
+	args := m.Called(ctx, since)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).([]models.ServerReplica), args.Error(1)
+}
+
 func (m *MockStorage) GetRecoveryKeyRecord(ctx context.Context) (*models.RecoveryKeyRecord, bool, error) {
 	args := m.Called(ctx)
 	if args.Get(0) == nil {

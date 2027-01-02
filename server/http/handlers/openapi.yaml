@@ -6672,7 +6672,13 @@ paths:
         "an internal error occurred" text, not the reason. A body that is not valid
         JSON for the request schema is a 400 "invalid request body". A deployment-wide
         legal hold makes the purge refuse with a 409 and deletes nothing; the same
-        request succeeds once the hold is lifted. Any other storage failure is a 500
+        request succeeds once the hold is lifted. While another replica that sent a
+        heartbeat within the last 60 seconds runs an older build, the purge also
+        refuses with a 409 ("an older replica is running: ...", naming the replica,
+        its build and schema epoch) and deletes nothing, because an older replica
+        cannot parse the retention anchor the purge writes; it succeeds once that
+        replica is stopped or upgraded. A replica registry that cannot be read is a
+        500 and deletes nothing. Any other storage failure is a 500
         with the generic message (the detail is only in the server log).
         Requires system.write (deletes audit data, so it is not on the alerts.write
         gate the notification jobs use).

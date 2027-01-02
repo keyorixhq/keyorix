@@ -118,8 +118,44 @@ describe('PendingOnboardingSection', () => {
             />
         );
 
-        expect(screen.getByText('Unknown user')).toBeInTheDocument();
+        expect(screen.getByText('user 999')).toBeInTheDocument();
         expect(screen.getByText('bob')).toBeInTheDocument();
+    });
+
+    it('shows the membership user_email when the user is not in the users list', () => {
+        memberships = [
+            {
+                id: 1,
+                projectId: 3,
+                userId: 999,
+                userEmail: 'ghost@demo.test',
+                role: 'project_developer',
+                state: 'invited',
+            },
+        ];
+        render(<PendingOnboardingSection projectId={3} users={users} />);
+
+        expect(screen.getByText('ghost@demo.test')).toBeInTheDocument();
+        expect(screen.queryByText('user 999')).not.toBeInTheDocument();
+    });
+
+    it('shows the email under a resolved user name, and the id when neither source has an email', () => {
+        memberships = [
+            {
+                id: 1,
+                projectId: 3,
+                userId: 42,
+                userEmail: 'alice@demo.test',
+                role: 'project_developer',
+                state: 'invited',
+            },
+            { id: 2, projectId: 3, userId: 7, role: 'project_viewer', state: 'invited' },
+        ];
+        render(<PendingOnboardingSection projectId={3} users={[{ id: 42, displayName: 'Alice A' }]} />);
+
+        expect(screen.getByText('Alice A')).toBeInTheDocument();
+        expect(screen.getByText(/alice@demo\.test/)).toBeInTheDocument();
+        expect(screen.getByText('user 7')).toBeInTheDocument();
     });
 
     it('falls back to "user <id>" when a matched user has no displayName, username, or email', () => {

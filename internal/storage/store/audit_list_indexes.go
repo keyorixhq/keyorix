@@ -22,12 +22,14 @@ import (
 )
 
 // AuditListIndex is one index the build step below maintains. Table is
-// audit_events unless set; Using is the access method, btree unless set.
+// audit_events unless set; Using is the access method, btree unless set; Where,
+// when set, makes it a partial index over the rows that satisfy it.
 type AuditListIndex struct {
 	Name    string
 	Table   string
 	Columns []string
 	Using   string
+	Where   string
 }
 
 func (ix AuditListIndex) table() string {
@@ -46,7 +48,11 @@ func (ix AuditListIndex) CreateSQL(concurrently bool) string {
 	if ix.Using != "" {
 		using = " USING " + ix.Using
 	}
-	return fmt.Sprintf("CREATE INDEX %sIF NOT EXISTS %s ON %s%s (%s)", conc, ix.Name, ix.table(), using, ix.columnList())
+	where := ""
+	if ix.Where != "" {
+		where = " WHERE " + ix.Where
+	}
+	return fmt.Sprintf("CREATE INDEX %sIF NOT EXISTS %s ON %s%s (%s)%s", conc, ix.Name, ix.table(), using, ix.columnList(), where)
 }
 
 // replacedIndex is an index the build step drops once its replacements are valid.
@@ -119,11 +125,35 @@ func indexPlansPostgres() []indexPlan {
 }
 
 // AuditListIndexes are the indexes GetAuditLogs' plans rely on. Every key is
-// monotonic in time, so inserts append at the right edge of each b-tree.
+// monotonic in time, so inserts append at the right edge of each b-tree. The
+// partial idx_audit_events_deployment_bound holds only the binding markers, so
+// an INSERT of any other event costs one predicate test, not a b-tree update.
 var AuditListIndexes = []AuditListIndex{
 	{Name: "idx_audit_events_event_time_id", Columns: []string{"event_time", "id"}},
 	{Name: "idx_audit_events_project_event_time", Columns: []string{"project_id", "event_time"}},
 	{Name: "idx_audit_events_secret_event_time", Columns: []string{"secret_node_id", "event_time"}},
+	{Name: "idx_audit_events_deployment_bound", Columns: []string{"event_type", "event_time", "id"}, Where: auditEventTypeLiteral(AuditDeploymentBoundEvent)},
+}
+
+// AuditDeploymentBoundEvent is the event type of the audit deployment binding
+// marker (internal/core auditDeploymentBoundEvent, one row per mint). Every
+// start reads the newest of them; without its own index that read walked
+// idx_audit_events_event_time_id over the whole trail (EDGE-BOOT-FIX-1).
+const AuditDeploymentBoundEvent = "system.audit_deployment_bound"
+
+// partialIndexedAuditEventTypes are the event types with a partial index of
+// their own (WHERE event_type = '<type>'). A planner uses such an index only
+// when the query's predicate names the same literal: a bound parameter does
+// not (SQLite plans before binding, and a Postgres generic plan, which a
+// cached prepared statement gets, cannot prove the predicate either), so
+// applyAuditFilter writes these types inline.
+var partialIndexedAuditEventTypes = map[string]bool{AuditDeploymentBoundEvent: true}
+
+// auditEventTypeLiteral is the event_type predicate of a partial index, the
+// same text applyAuditFilter issues for that type. Only for the constants in
+// partialIndexedAuditEventTypes: they contain no quote.
+func auditEventTypeLiteral(eventType string) string {
+	return "event_type = '" + eventType + "'"
 }
 
 // AuditListReplacedIndexes are the indexes no query uses any more: the

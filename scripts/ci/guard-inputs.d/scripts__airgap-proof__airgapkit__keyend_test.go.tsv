@@ -1,0 +1,1 @@
+scripts/airgap-proof/airgapkit/keyend_test.go	deploy/trust/README.md	LICENSE-KEY-END-1: the default key-file case runs license-issue from a temp dir and expects a refusal naming deploy/trust/license.pub; it reads no repo file, and the row covers the trust directory whose default file name the test pins

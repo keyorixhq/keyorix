@@ -33,7 +33,7 @@ func TestHardeningWarnings_SafeConfigIsQuiet(t *testing.T) {
 }
 
 func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
-	short := 6
+	short, none, off := 6, 0, false
 	for _, tc := range []struct {
 		name   string
 		mutate func(*config.Config)
@@ -41,12 +41,26 @@ func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
 		fix    string
 	}{
 		{"password floor", func(c *config.Config) { c.PasswordPolicy.MinLength = &short }, "password_policy.min_length is 6", "raise it"},
+		{"no password history", func(c *config.Config) { c.PasswordPolicy.HistoryCount = &none }, "password_policy.history_count is 0", "set it to 5"},
+		{"personal info accepted", func(c *config.Config) { c.PasswordPolicy.RejectPersonalInfo = &off }, "password_policy.reject_personal_info is off", "set it to true"},
+		{"admin-tier SSO default role", func(c *config.Config) {
+			c.SSO.Providers = []config.SSOProviderConfig{{Name: "okta", AutoProvision: true, DefaultRole: "system_admin"}}
+		}, "sso.providers[okta].default_role is system_admin", "use system_viewer"},
+		{"lockout after too many attempts", func(c *config.Config) { c.Security.LoginLockout.MaxAttempts = 500 }, "security.login_lockout.max_attempts is 500", "keep it at 10 or below"},
+		{"lockout window too short", func(c *config.Config) { c.Security.LoginLockout.Window = "1s" }, "security.login_lockout.window is 1s", "set it to 15m"},
 		{"development CORS", func(c *config.Config) { c.Environment = "development" }, "environment: development", "set environment: production"},
 		{"non-loopback bind", func(c *config.Config) {
 			c.Server.HTTP.Enabled = true
 			c.Server.HTTP.Host = "0.0.0.0"
 		}, "HTTP listener binds 0.0.0.0", "bind 127.0.0.1 behind a reverse proxy"},
 		{"audit durability standard", func(c *config.Config) { c.Storage.Database.AuditDurability = string(config.AuditDurabilityStandard) }, "audit_durability is standard", "audit_durability: strict"},
+		{"rare audit checkpoints", func(c *config.Config) { c.AuditCheckpoints.Schedule = "720h" }, "audit_checkpoints.schedule is 720h0m0s", "set it to 24h"},
+		{"trusted_proxies trusts everyone", func(c *config.Config) {
+			c.Server.GRPC.Enabled = true
+			c.Server.GRPC.Host = "127.0.0.1"
+			c.Server.GRPC.TrustedProxies = []string{" 0.0.0.0/0 "}
+		}, "server.grpc.trusted_proxies contains 0.0.0.0/0", "list only the addresses of your proxies"},
+		{"long setup token", func(c *config.Config) { c.CredentialDelivery.SetupTokenTTL = "720h" }, "credential_delivery.setup_token_ttl is 720h0m0s", "set it to 24h"},
 		{"long access TTL", func(c *config.Config) { c.Session.AccessTTL = "72h" }, "session.access_ttl is 72h0m0s", "set it to 30m or 1h"},
 		{"long absolute TTL", func(c *config.Config) { c.Session.AbsoluteTTL = "720h" }, "session.absolute_ttl is 720h0m0s", "set it to 12h or 24h"},
 	} {
