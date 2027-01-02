@@ -871,6 +871,7 @@ func TestEgressImportDir_LongestModuleWins(t *testing.T) {
 // a new direct dependency now fails TestEgressEveryDirectDependencyIsClassified
 // until someone decides which kind it is.
 var dependencyKinds = map[string]string{
+	"cloud.google.com/go/auth":                                          "client",
 	"cloud.google.com/go/kms":                                           "client",
 	"cloud.google.com/go/secretmanager":                                 "client",
 	"filippo.io/age":                                                    "local: file encryption of the recovery key and backups",
