@@ -589,6 +589,18 @@ Safari, Windows CryptoAPI, Python `requests` and macOS `security verify-cert` di
 [docs/operations/tls-verifier-matrix.md](operations/tls-verifier-matrix.md); rerun with
 `scripts/tls-matrix/run.sh`.
 
+**Amendment 2027-01-02 (default flipped; upgrade note `docs/upgrading.d/admin-init-default-private-ca.md`).** The Linux rerun of the verifier matrix
+(E2E-VM-CATCHUP-2, evidence in #6530) passed 100 rows with no FAIL: Go, OpenSSL 3.5, curl,
+Python `ssl` and `requests`, Chromium 159 and Firefox 159 all rejected every leaf outside the
+name constraints; Java had already passed on 2026-12-22. Safari, macOS `security verify-cert`
+and Windows CryptoAPI have still not run and stay on the matrix. With that, `admin init` with no
+`--certificates` and no terminal now writes decision 4's default: `private-ca`, names
+`localhost`, the loopback bind, `root_key: export` (the first start refuses until a passphrase
+and export path are given). The terminal question no longer offers the self-signed certificate;
+`--certificates self-signed` is the explicit, init-only way to write it (no
+`server.certificates` block, `certs/server.crt`). Per 2.8 nothing else changed: an absent block
+is still legacy and `admin init` never rewrites an existing config.
+
 ## 4. Implementation plan (PRs, each based on main, small)
 
 | PR | Content | Size | Security path (Andrei's gate) |
