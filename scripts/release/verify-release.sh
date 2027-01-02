@@ -513,6 +513,24 @@ check_source() {
   fi
 }
 
+# bundle_required TAG: exit 0 when TAG is semver-greater than v0.97.0 (the last release without
+# the Sigstore bundle), so release.yml published $BUNDLE and a release without it is a FAIL.
+# v0.97.0, its pre-releases (v0.97.0-rc.N sort below it) and lower are the 32-asset shape.
+# v0.98.0-rc.1 and v0.97.0.1 count as greater. A tag this cannot parse needs the bundle
+# (exit 0): fail closed. The standalone script cannot source rc-gate.sh's semver_lt, so this is
+# the one compare here; rc-gate.sh candidate_needs_bundle applies the same rule.
+bundle_required() {
+  local maj min pat
+  [[ $1 =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)([-.][0-9A-Za-z.-]+)?$ ]] || return 0
+  maj=$((10#${BASH_REMATCH[1]})) min=$((10#${BASH_REMATCH[2]})) pat=$((10#${BASH_REMATCH[3]}))
+  [ "$maj" -gt 0 ] && return 0
+  [ "$min" -gt 97 ] && return 0
+  [ "$min" -lt 97 ] && return 1
+  [ "$pat" -gt 0 ] && return 0
+  [ "${BASH_REMATCH[4]:0:1}" = . ] && return 0 # v0.97.0.1
+  return 1
+}
+
 check_release_assets() {
   local id=release.assets f
   if [ "$ASSETS_GIVEN" = 1 ]; then
@@ -549,8 +567,9 @@ check_release_assets() {
     skipped_bins=1
   fi
   local prebundle=0
-  if grep -qxF "$BUNDLE" "$WORK/missing.assets"; then
-    # v0.97.0 and earlier: 32 assets, no bundle. Not a FAIL here; release.signature.bundle says SKIP
+  if grep -qxF "$BUNDLE" "$WORK/missing.assets" && ! bundle_required "$TAG"; then
+    # v0.97.0 and earlier: 32 assets, no bundle. Not a FAIL here; release.signature.bundle says SKIP.
+    # After v0.97.0 the bundle stays in missing.assets and FAILs the listing.
     grep -vxF "$BUNDLE" "$WORK/missing.assets" >"$WORK/missing.assets.new"
     mv "$WORK/missing.assets.new" "$WORK/missing.assets"
     prebundle=1
@@ -723,8 +742,12 @@ check_bundle() {
       fail $id "$BUNDLE is attached to the release but could not be downloaded"
       return 1
     fi
+    if bundle_required "$TAG"; then
+      fail $id "no $BUNDLE$([ "$REQUIRE_BUNDLE" = 1 ] && echo ' and --require-bundle'): $TAG is after v0.97.0 and every such release publishes it (release.yml), so this release is incomplete or not the one release.yml made, not a pre-bundle release"
+      return 1
+    fi
     if [ "$REQUIRE_BUNDLE" = 1 ]; then
-      fail $id "no $BUNDLE and --require-bundle: every release after v0.97.0 publishes it (release.yml), so this candidate is incomplete or not the one release.yml made"
+      fail $id "no $BUNDLE and --require-bundle: a release of $TAG (v0.97.0 or earlier) has no bundle to require"
       return 1
     fi
     skip $id "no $BUNDLE: a release made before the bundle (v0.97.0 and earlier) has only .sig/.pem (release.signature.cosign); nothing to verify with --trusted-root"
@@ -1205,9 +1228,9 @@ st_blob() { # FIXDIR FILE-CONTENT-PATH -> prints digest; stores as blob-<hex>
   printf 'sha256:%s' "$d"
 }
 
-st_world() { # DIR  (env: ST_SAN, ST_BUNDLE_SAN, ST_ISSUER, ST_BAD_APPVERSION, ST_NO_TAG, ST_SBOM_TYPE)
-  local W=$1 R=selftest/keyorix T=v9.9.9 V=9.9.9 S=0123456789abcdef0123456789abcdef01234567
-  local F="$W/fx" A="$W/assets" n oa b
+st_world() { # DIR  (env: ST_TAG, ST_SAN, ST_BUNDLE_SAN, ST_ISSUER, ST_BAD_APPVERSION, ST_NO_TAG, ST_SBOM_TYPE)
+  local W=$1 R=selftest/keyorix T=${ST_TAG:-v9.9.9} S=0123456789abcdef0123456789abcdef01234567
+  local V=${T#v} F="$W/fx" A="$W/assets" n oa b
   local RB
   RB="$(dirname "$SELF")/testdata/real-buildkit-v0.96.3"
   mkdir -p "$F" "$A"
@@ -1449,7 +1472,7 @@ case $sub in
           exit 1
         fi
       fi
-      want="$wf/release.yml@refs/tags/v9.9.9"
+      want="$wf/release.yml@refs/tags/${FAKE_COSIGN_TAG:-v9.9.9}"
     fi
     ;;
   verify)
@@ -1459,8 +1482,8 @@ case $sub in
     esac
     if [ "${#d}" != 64 ]; then echo "Error: fake cosign: not verified by digest: $last" >&2; exit 1; fi
     case $last in
-      */charts/*) want="$wf/release.yml@refs/tags/v9.9.9" ;;
-      *) want="$wf/docker-publish.yml@refs/tags/v9.9.9" ;;
+      */charts/*) want="$wf/release.yml@refs/tags/${FAKE_COSIGN_TAG:-v9.9.9}" ;;
+      *) want="$wf/docker-publish.yml@refs/tags/${FAKE_COSIGN_TAG:-v9.9.9}" ;;
     esac
     ;;
   *) echo "Error: fake cosign: unexpected subcommand $sub" >&2; exit 1 ;;
@@ -1818,15 +1841,15 @@ self_test() {
   chmod 600 "$WORK/st/bundle-unread/assets/$BUNDLE"
   # no bundle (the v0.97.0 shape): a SKIP that says why, never a PASS. The signer is still proven by
   # release.signature.cosign (.sig/.pem), so this SKIP is not a missing signature check: --allow-skip covers it
-  st_world "$WORK/st/bundle-none"
+  ST_TAG=v0.97.0 st_world "$WORK/st/bundle-none"
   rm "$WORK/st/bundle-none/assets/$BUNDLE"
-  PATH="$WORK/st/bin:$PATH" st_run bundle-none 2 "${base[@]}" "${sb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=v0.97.0 st_run bundle-none 2 "${base[@]}" "${sb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v0.97.0
   st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +no checksums\.txt\.sigstore\.json: a release made before the bundle' 1
   st_expect "$ST_OUT" PASS release.signature.cosign
   st_expect "$ST_OUT" PASS release.assets
   st_count "$ST_OUT" '^FAIL ' 0
   st_count "$ST_OUT" '^PASS +release\.signature\.bundle' 0
-  PATH="$WORK/st/bin:$PATH" st_run bundle-none-allow 0 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=v0.97.0 st_run bundle-none-allow 0 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v0.97.0
   st_count "$ST_OUT" 'SIGNATURES NOT VERIFIED' 0
   # good bundle, no cosign: a signature SKIP with the command to run, never covered by --allow-skip
   st_run bundle-nocosign 2 "${base[@]}" "${sb[@]}" --no-cosign --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
@@ -1850,10 +1873,34 @@ self_test() {
   st_expect "$ST_OUT" FAIL release.signature.bundle
   st_count "$ST_OUT" 'none of the expected identities matched' 1
   # no bundle: the pre-bundle SKIP of 13b becomes a FAIL; release.assets is not the check that reports it
-  PATH="$WORK/st/bin:$PATH" st_run rb-none 1 "${base[@]}" "${rb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=v0.97.0 st_run rb-none 1 "${base[@]}" "${rb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v0.97.0
   st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +no checksums\.txt\.sigstore\.json and --require-bundle' 1
   st_count "$ST_OUT" '^FAIL ' 1
   st_expect "$ST_OUT" PASS release.signature.cosign
+  # the downgrade gap (REVIEW-6426-DEEP-2 LOW-1): without --require-bundle a release AFTER v0.97.0 that
+  # lacks the bundle is a FAIL too (release.assets and release.signature.bundle), never the pre-bundle
+  # SKIP, even with --allow-skip. v0.98.0-rc.1 counts as after v0.97.0; v0.97.0-rc.1 does not.
+  local dg
+  for dg in v9.9.9 v0.98.0-rc.1 v0.97.1 v0.97.0.1; do
+    ST_TAG=$dg st_world "$WORK/st/dg-$dg"
+    rm "$WORK/st/dg-$dg/assets/$BUNDLE"
+    PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=$dg st_run "dg-$dg" 1 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/dg-$dg/assets" --fixtures "$WORK/st/dg-$dg/fx" "$dg"
+    st_count "$ST_OUT" '^FAIL +release\.assets +1 missing, 0 unexpected' 1
+    st_count "$ST_OUT" "^FAIL +release\\.signature\\.bundle +no checksums\\.txt\\.sigstore\\.json: .* is after v0\\.97\\.0 and every such release publishes it" 1
+    st_count "$ST_OUT" '^SKIP +release\.signature\.bundle' 0
+    st_count "$ST_OUT" 'a release made before the bundle' 0
+  done
+  local dp
+  for dp in v0.97.0 v0.97.0-rc.1 v0.96.3; do
+    ST_TAG=$dp st_world "$WORK/st/dp-$dp"
+    rm "$WORK/st/dp-$dp/assets/$BUNDLE"
+    PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=$dp st_run "dp-$dp" 0 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/dp-$dp/assets" --fixtures "$WORK/st/dp-$dp/fx" "$dp"
+    st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +no checksums\.txt\.sigstore\.json: a release made before the bundle' 1
+    st_count "$ST_OUT" '^FAIL ' 0
+  done
+  # a tag that is not vX.Y.Z[-pre] is refused (usage, exit 3) and named, never treated as a pre-bundle release
+  st_run tag-bad 3 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v0.97
+  st_count "$WORK/st/tag-bad.err" "TAG must look like v1\\.2\\.3, got 'v0\\.97'" 1
   # no cosign: a SKIP with the command to run (13b: bundle-nocosign), a FAIL with --require-bundle
   st_run rb-nocosign 1 "${base[@]}" "${rb[@]}" --no-cosign --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign not installed \(or --no-cosign\) and --require-bundle: checksums\.txt\.sigstore\.json NOT verified\. Install cosign >= 3 and run: cosign verify-blob --new-bundle-format --bundle checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/' 1
@@ -2162,14 +2209,14 @@ self_test() {
   log "self-test 20b/20: #6420: a release with $BUNDLE (33 assets) and a pre-bundle release (32, the v0.97.0 shape) both pass release.assets"
   st_run assets33 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_count "$ST_OUT" '^PASS +release\.assets +all 33 expected assets present \(14 binaries, 15 SBOMs, checksums\.txt, \.sig, \.pem, \.sigstore\.json\)$' 1
-  st_world "$WORK/st/prebundle"
+  ST_TAG=v0.97.0 st_world "$WORK/st/prebundle"
   rm "$WORK/st/prebundle/assets/$BUNDLE"
-  st_run assets32 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v9.9.9
+  st_run assets32 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v0.97.0
   st_count "$ST_OUT" '^PASS +release\.assets +all 32 expected assets present .*no checksums\.txt\.sigstore\.json: a release made before the bundle' 1
   st_count "$ST_OUT" '^FAIL ' 0
   # the bundle next to an unknown file: the unknown one is still reported, the bundle is not
   printf 'x\n' >"$WORK/st/prebundle/assets/checksums.txt.bundle"
-  st_run assets32-extra 1 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v9.9.9
+  st_run assets32-extra 1 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v0.97.0
   st_count "$ST_OUT" '^FAIL +release\.assets +0 missing, 1 unexpected of 32 expected assets' 1
   st_count "$ST_OUT" 'unexpected .*: checksums\.txt\.bundle$' 1
   rm "$WORK/st/prebundle/assets/checksums.txt.bundle"
