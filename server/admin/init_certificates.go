@@ -5,12 +5,13 @@ package admin
 // and seeds the passkey identity and the CORS origins from the names.
 //
 // The choice comes from, in order: flags (--certificates ...) or the question on a
-// terminal. With neither (and with --tls-dns-name alone) init keeps the legacy
-// secure baseline with its self-signed certificate: ADR-126 section 3 keeps
-// private-ca from becoming the default until the verifier matrix passes. Nothing is
-// guessed: names are asked for, the machine's own names are only offered, an empty
-// or unparsable answer is an error, and input that ends before an answer writes
-// nothing.
+// terminal. With neither, init picks private-ca for localhost with the loopback
+// bind (ADR-126 section 2.2, decision 4; the verifier matrix of section 3 ran
+// first). The legacy self-signed certificate is only written when asked for:
+// --certificates self-signed, or --tls-dns-name alone (it names that certificate).
+// Nothing is guessed: names are asked for, the machine's own names are only
+// offered, an empty or unparsable answer is an error, and input that ends before
+// an answer writes nothing.
 
 import (
 	"bufio"
@@ -41,6 +42,12 @@ const initHTTPPort = "8080"
 
 // networkBind is server.http.host when the names are reachable from the network.
 const networkBind = "0.0.0.0"
+
+// certModeSelfSigned is the --certificates value that keeps the legacy secure
+// baseline: the self-signed certs/server.crt and no server.certificates block
+// (ADR-126 2.8: what an existing config without the block keeps doing). It is not
+// a server.certificates source.
+const certModeSelfSigned = "self-signed"
 
 // certFlags are the `admin init` options that choose the certificate source.
 type certFlags struct {
@@ -171,7 +178,7 @@ func choiceFromFlags(f certFlags) (*certChoice, error) {
 		}
 		return proxyChoice(f)
 	}
-	return nil, fmt.Errorf("--certificates must be one of private-ca, acme, byo, proxy (got %q)", f.mode)
+	return nil, fmt.Errorf("--certificates must be one of private-ca, acme, byo, proxy, self-signed (got %q)", f.mode)
 }
 
 // acmeChoice: a public domain (ADR-126 2.2 option 3). The names must be DNS
@@ -283,8 +290,10 @@ func (c *certChoice) check() error {
 
 // resolveCertChoice decides the certificate choice of one `admin init` run, before
 // anything is written. It returns nil when init writes no certificates block (--dev,
-// an existing config that init never changes, or the legacy self-signed default);
-// defaulted is true only for that default. interactive is true on a terminal.
+// an existing config that init never changes, or the legacy self-signed certificate
+// asked for with --certificates self-signed or --tls-dns-name); defaulted is true
+// only for the default, private-ca for localhost, taken because neither a flag nor
+// a terminal chose. interactive is true on a terminal.
 func resolveCertChoice(f certFlags, tlsDNSNames []string, dev, keepingConfig, interactive bool, in io.Reader, out io.Writer) (choice *certChoice, defaulted bool, err error) {
 	flagged := f.firstSet() != ""
 	switch {
@@ -299,8 +308,22 @@ func resolveCertChoice(f certFlags, tlsDNSNames []string, dev, keepingConfig, in
 		}
 		return nil, false, nil
 	}
+	if f.mode == certModeSelfSigned {
+		// Asked for by name: the legacy secure baseline. Its only option is
+		// --tls-dns-name; the ADR-126 options describe the other sources.
+		if other := (certFlags{names: f.names, rootKey: f.rootKey, exportPath: f.exportPath, passFile: f.passFile, proxies: f.proxies,
+			byoCert: f.byoCert, byoKey: f.byoKey, byoCA: f.byoCA, acmeEmail: f.acmeEmail, acmeDirectory: f.acmeDirectory}).firstSet(); other != "" {
+			return nil, false, fmt.Errorf("%s does not apply to --certificates self-signed: its names come from --tls-dns-name", other)
+		}
+		return nil, false, nil
+	}
 	if len(tlsDNSNames) > 0 && flagged {
-		return nil, false, fmt.Errorf("--tls-dns-name names the legacy self-signed certificate, which init does not write with --certificates: use --name <name> instead")
+		return nil, false, fmt.Errorf("--tls-dns-name names the legacy self-signed certificate, which init writes only with --certificates self-signed: use --name <name> instead")
+	}
+	if len(tlsDNSNames) > 0 {
+		// --tls-dns-name alone names the legacy self-signed certificate, so it asks for
+		// it (no question, even on a terminal).
+		return nil, false, nil
 	}
 	if choice, err = choiceFromFlags(f); err != nil {
 		return nil, false, err
@@ -308,26 +331,34 @@ func resolveCertChoice(f certFlags, tlsDNSNames []string, dev, keepingConfig, in
 	switch {
 	case choice != nil:
 		return choice, false, choice.check()
-	case interactive && len(tlsDNSNames) == 0:
-		// A nil choice without an error is answer 0: the legacy default, chosen on purpose.
+	case interactive:
 		choice, err = askCertChoice(bufio.NewReader(in), out, machineNames())
-		return choice, err == nil && choice == nil, err
+		return choice, false, err
 	}
-	// The legacy self-signed default (ADR-126 section 3: private-ca is opt-in until
-	// the verifier matrix passes). --tls-dns-name alone chooses it too.
-	return nil, true, nil
+	// No flag and no terminal: private-ca for localhost with the loopback bind
+	// (ADR-126 2.2, decision 4), the same reach as the template's 127.0.0.1 bind.
+	// root_key is export, so the server refuses its first start until it has a
+	// passphrase and an export path, or root_key: discard (the notes say so).
+	choice, err = choiceFromFlags(certFlags{mode: config.CertSourcePrivateCA})
+	if err != nil {
+		return nil, false, err
+	}
+	return choice, true, choice.check()
 }
 
-// legacyDefaultNote is what init prints after it wrote the legacy default config:
-// how to choose the ADR-126 certificate sources instead. No behaviour of its own.
-const legacyDefaultNote = "Certificates: self-signed certs/server.crt (the default in this release). For a private CA, a public domain (ACME), your organisation's certificate or a TLS proxy, run init in a fresh directory with --certificates private-ca|acme|byo|proxy (see `keyorix-server admin init --help`)."
+// defaultChoiceNote is what init prints after it wrote the config of the default
+// (no flag, no terminal): how to add names, or ask for another source.
+const defaultChoiceNote = "  Chosen because neither --certificates nor a terminal chose (ADR-126): localhost only, loopback bind. To add the names clients type, run init in a fresh directory with --certificates private-ca --name <dns-or-ip> (repeatable); for acme, byo or proxy see `keyorix-server admin init --help`; --certificates self-signed writes the self-signed certs/server.crt of earlier releases."
+
+// selfSignedNote is what init prints after it wrote the legacy config, asked for
+// with --certificates self-signed or --tls-dns-name.
+const selfSignedNote = "Certificates: self-signed certs/server.crt (asked for with --certificates self-signed or --tls-dns-name). Nothing renews it; each client trusts this file, and again after it is replaced. `keyorix-server admin tls migrate --to private-ca` moves to a CA trusted once."
 
 // ---- the question ----
 
 // certQuestion is the ADR-126 2.2 question; %s is option 3's answer, which
 // the air-gapped build does not offer.
 const certQuestion = `How will clients reach this server?
-  0) Keep the self-signed certificate (the default in this release) -> certs/server.crt
   1) Only from this machine                         -> private-ca, names: localhost
   2) On a LAN or air-gapped network (name or IP)    -> private-ca, you give the names
   3) From the internet at a public domain           -> %s
@@ -372,9 +403,8 @@ func askValid(in *bufio.Reader, out io.Writer, prompt string, accept func(string
 }
 
 // askCertChoice runs the ADR-126 2.2 question. suggested are the machine's own
-// names and addresses: shown for option 2, never applied. Answer 0 returns a nil
-// choice and no error: the legacy self-signed default. The PR that flips the
-// default removes that answer.
+// names and addresses: shown for option 2, never applied. The legacy self-signed
+// certificate is not an answer: it is asked for with --certificates self-signed.
 func askCertChoice(in *bufio.Reader, out io.Writer, suggested []string) (*certChoice, error) {
 	option3 := "acme (Let's Encrypt), you give the domain and an e-mail"
 	if initAirgap() {
@@ -382,9 +412,9 @@ func askCertChoice(in *bufio.Reader, out io.Writer, suggested []string) (*certCh
 	}
 	_, _ = fmt.Fprintf(out, certQuestion, option3)
 	var pick string
-	_, err := askValid(in, out, "Choose 0 to 5: ", func(a string) error {
-		if len(a) != 1 || a[0] < '0' || a[0] > '5' {
-			return fmt.Errorf("answer with a number from 0 to 5")
+	_, err := askValid(in, out, "Choose 1 to 5: ", func(a string) error {
+		if len(a) != 1 || a[0] < '1' || a[0] > '5' {
+			return fmt.Errorf("answer with a number from 1 to 5")
 		}
 		pick = a
 		return nil
@@ -394,8 +424,6 @@ func askCertChoice(in *bufio.Reader, out io.Writer, suggested []string) (*certCh
 	}
 	var c *certChoice
 	switch pick {
-	case "0":
-		return nil, nil
 	case "1":
 		c, err = choiceFromFlags(certFlags{mode: config.CertSourcePrivateCA, names: []string{"localhost"}})
 	case "2":
@@ -747,7 +775,7 @@ func (c *certChoice) notes() []string {
 	case config.CertSourcePrivateCA:
 		out = append(out, fmt.Sprintf("Certificates: private-ca for %s (a CA for these names is created when the server first starts; clients trust it once, by fingerprint)", strings.Join(c.Names, ", ")))
 		if c.RootKey == config.CertRootKeyExport {
-			out = append(out, "  Before the first start give the server a passphrase for the root-key export (KEYORIX_CA_ROOT_KEY_PASSPHRASE, its _FILE form, or private_ca.root_key_passphrase_file) and an export path on removable media (private_ca.root_key_export_path); on a terminal it asks. Or choose root_key: discard. Until one is done the server refuses to start.")
+			out = append(out, "  Before the first start give the server a passphrase for the root-key export (KEYORIX_CA_ROOT_KEY_PASSPHRASE, its _FILE form, or private_ca.root_key_passphrase_file) and an export path on removable media (private_ca.root_key_export_path): the server reads both from the environment and the config, never from a terminal. Or choose root_key: discard. Until one is done the server refuses to start.")
 		}
 	case config.CertSourceBYO:
 		out = append(out, fmt.Sprintf("Certificates: byo, %s checked now and valid for %s. The server re-checks it at every start and reload.", c.BYO.CertFile, strings.Join(c.Names, ", ")))

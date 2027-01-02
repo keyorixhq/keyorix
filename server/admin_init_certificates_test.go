@@ -26,10 +26,10 @@ func readFileT(t *testing.T, path string) string {
 	return string(b)
 }
 
-// Until ADR-126 section 3's verifier matrix passes, the no-flag, no-terminal init
-// keeps the legacy secure baseline: the self-signed pair, no server.certificates
-// block, nothing that needs a root-key export. It only says how to choose.
-func TestAdminInitCertificates_NoFlagsNoTTYKeepsTheSelfSignedDefault(t *testing.T) {
+// The no-flag, no-terminal init of the real binary chooses private-ca for
+// localhost (ADR-126 2.2, decision 4): no self-signed pair, root_key export, the
+// loopback bind, and a note on how to add names or ask for the old certificate.
+func TestAdminInitCertificates_NoFlagsNoTTYIsPrivateCAForLocalhost(t *testing.T) {
 	bin := buildServerBinary(t)
 	dir := t.TempDir()
 	env := baseEnv(dir)
@@ -38,33 +38,67 @@ func TestAdminInitCertificates_NoFlagsNoTTYKeepsTheSelfSignedDefault(t *testing.
 	if err != nil {
 		t.Fatalf("admin init: %v\n%s", err, initOut)
 	}
+	if _, err := os.Stat(filepath.Join(dir, "secrets/metrics_token")); err != nil {
+		t.Errorf("the default init did not generate secrets/metrics_token: %v", err)
+	}
+	for _, rel := range []string{"certs/server.crt", "certs/server.key"} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); !os.IsNotExist(err) {
+			t.Errorf("the default init generated the self-signed %s (stat err %v)", rel, err)
+		}
+	}
+	cfg := readFileT(t, filepath.Join(dir, "keyorix.yaml"))
+	for _, want := range []string{"source: private-ca", `- "localhost"`, "root_key: export"} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("the default config lacks %q:\n%s", want, cfg)
+		}
+	}
+	if strings.Contains(cfg, `host: "0.0.0.0"`) || strings.Contains(cfg, "root_key: discard") {
+		t.Errorf("the default must keep the loopback bind and root_key export:\n%s", cfg)
+	}
+	for _, want := range []string{"Certificates: private-ca for localhost", "KEYORIX_CA_ROOT_KEY_PASSPHRASE", "--name <dns-or-ip>", "--certificates self-signed"} {
+		if !strings.Contains(initOut, want) {
+			t.Errorf("init output lacks %q:\n%s", want, initOut)
+		}
+	}
+}
+
+// --certificates self-signed keeps the legacy secure baseline of earlier
+// releases: the self-signed pair, no server.certificates block, nothing that
+// needs a root-key export.
+func TestAdminInitCertificates_SelfSignedKeepsTheLegacyBaseline(t *testing.T) {
+	bin := buildServerBinary(t)
+	dir := t.TempDir()
+	env := baseEnv(dir)
+
+	initOut, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--certificates", "self-signed")
+	if err != nil {
+		t.Fatalf("admin init --certificates self-signed: %v\n%s", err, initOut)
+	}
 	for _, rel := range []string{"certs/server.crt", "certs/server.key", "secrets/metrics_token"} {
 		if _, err := os.Stat(filepath.Join(dir, rel)); err != nil {
-			t.Errorf("the default init did not generate %s: %v", rel, err)
+			t.Errorf("--certificates self-signed did not generate %s: %v", rel, err)
 		}
 	}
 	cfg := readFileT(t, filepath.Join(dir, "keyorix.yaml"))
 	for _, stale := range []string{"certificates:", "source: private-ca", "root_key", "private_ca", "webauthn:"} {
 		if strings.Contains(cfg, stale) {
-			t.Errorf("the default config carries %q although private-ca is opt-in:\n%s", stale, cfg)
+			t.Errorf("the self-signed config carries %q:\n%s", stale, cfg)
 		}
 	}
 	if !strings.Contains(cfg, `cert_file: "certs/server.crt"`) {
-		t.Errorf("the default config does not serve the generated certificate:\n%s", cfg)
+		t.Errorf("the self-signed config does not serve the generated certificate:\n%s", cfg)
 	}
-	// A short note on how to choose; no private-ca first-start instructions.
-	for _, want := range []string{"--certificates private-ca", "byo", "proxy"} {
-		if !strings.Contains(initOut, want) {
-			t.Errorf("init output does not say how to choose (%q):\n%s", want, initOut)
-		}
+	if !strings.Contains(initOut, "Certificates: self-signed certs/server.crt") {
+		t.Errorf("init output does not name the self-signed certificate:\n%s", initOut)
 	}
 	if strings.Contains(initOut, "KEYORIX_CA_ROOT_KEY_PASSPHRASE") || strings.Contains(initOut, "Certificates: private-ca") {
-		t.Errorf("the default init talks as if it chose private-ca:\n%s", initOut)
+		t.Errorf("the self-signed init talks as if it chose private-ca:\n%s", initOut)
 	}
 }
 
-// --tls-dns-name names the self-signed certificate of the legacy default, as on
-// main; it is refused only together with --certificates.
+// --tls-dns-name names the legacy self-signed certificate, so alone it still
+// asks for it; it is refused only together with a --certificates other than
+// self-signed.
 func TestAdminInitCertificates_TLSDNSNameStillWorksForANewConfig(t *testing.T) {
 	bin := buildServerBinary(t)
 	dir := t.TempDir()

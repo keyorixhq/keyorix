@@ -47,14 +47,15 @@ The config is the secure baseline: 'admin validate --posture' reports zero
 deviations on it (with --certificates proxy it reports the cleartext listener).
 When init writes it, init also generates the files it references, without
 printing their contents: a random /metrics token (secrets/metrics_token) and,
-without --certificates, a self-signed TLS certificate and key
+with --certificates self-signed, a self-signed TLS certificate and key
 (certs/server.crt, certs/server.key), all 0600. Files that already exist are
 kept. An existing config is never changed and nothing is generated for it.
 
 How clients reach the server decides its certificate (ADR-126). On a terminal
-init asks; otherwise choose with --certificates. With neither, init writes the
-self-signed certificate above (the default in this release; --tls-dns-name adds
-names to it):
+init asks; otherwise choose with --certificates. With neither, init chooses
+private-ca for localhost with the loopback bind, and the server refuses its
+first start until it has a root-key passphrase and export path (or
+root_key: discard), as below:
   private-ca  a CA for your own names, created at the server's first
               start. --name <dns-or-ip> (repeatable) lists what clients type;
               with none, localhost only and the loopback bind. A LAN name also
@@ -72,6 +73,10 @@ names to it):
               --byo-ca-bundle-file and every --name; checked now.
   proxy       a TLS-terminating proxy in front: --trusted-proxy (repeatable);
               the server answers only those peers in cleartext.
+  self-signed the self-signed certs/server.crt of earlier releases, with no
+              server.certificates block; --tls-dns-name (repeatable) adds DNS
+              names to it, and alone also chooses it. Nothing renews it, and
+              each client trusts the file itself.
 The names also seed server.http.allowed_origins and webauthn.rp_id/rp_origins
 (a passkey is bound to the RP ID, so settle the name now).
 
@@ -112,11 +117,11 @@ func init() {
 
 	// How clients reach the server (ADR-126 section 2.2). A passphrase is never a flag.
 	f := initCmd.Flags()
-	f.StringVar(&initCerts.mode, "certificates", "", "How clients reach this server: private-ca (a CA for your names, trusted once by fingerprint), acme (a public domain, certificate from Let's Encrypt or your ACME CA), byo (your organisation's certificate), or proxy (a TLS-terminating proxy in front). On a terminal init asks when this is not given")
+	f.StringVar(&initCerts.mode, "certificates", "", "How clients reach this server: private-ca (a CA for your names, trusted once by fingerprint; the default without a terminal, for localhost), acme (a public domain, certificate from Let's Encrypt or your ACME CA), byo (your organisation's certificate), proxy (a TLS-terminating proxy in front), or self-signed (the certs/server.crt of earlier releases). On a terminal init asks when this is not given")
 	f.StringSliceVar(&initCerts.names, "name", nil, "A DNS name or IP address clients type (repeatable); with private-ca, byo and acme (DNS names only)")
 	f.StringVar(&initCerts.rootKey, "root-key", "", "private-ca: export (default; the root key is written once, encrypted, to --root-key-export-path) or discard (destroyed)")
 	f.StringVar(&initCerts.exportPath, "root-key-export-path", "", "private-ca: absolute path on removable media for the encrypted root key")
-	f.StringVar(&initCerts.passFile, "root-key-passphrase-file", "", "private-ca: file (0600) holding the export passphrase, for a start without a terminal; or set KEYORIX_CA_ROOT_KEY_PASSPHRASE")
+	f.StringVar(&initCerts.passFile, "root-key-passphrase-file", "", "private-ca: file (0600) holding the export passphrase (the server never asks for it on a terminal); or set KEYORIX_CA_ROOT_KEY_PASSPHRASE or KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE")
 	f.StringSliceVar(&initCerts.proxies, "trusted-proxy", nil, "proxy: address or network of a proxy or load balancer allowed to connect (repeatable)")
 	f.StringVar(&initCerts.byoCert, "byo-cert-file", "", "byo: certificate (chain) file")
 	f.StringVar(&initCerts.byoKey, "byo-key-file", "", "byo: private key file")
@@ -193,7 +198,10 @@ func runAdminInit(cmd *cobra.Command, args []string) error { // NOSONAR -- cogni
 		}
 	}
 	if wroteConfig && defaulted {
-		fmt.Println(legacyDefaultNote)
+		fmt.Println(defaultChoiceNote)
+	}
+	if wroteConfig && choice == nil && !initDev {
+		fmt.Println(selfSignedNote)
 	}
 	if cfg.Storage.Type == "" {
 		cfg.Storage.Type = "local"

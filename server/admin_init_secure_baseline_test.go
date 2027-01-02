@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,15 +46,116 @@ func initToMigrated(t *testing.T, bin, dir string, env []string, initArgs ...str
 	return initOut
 }
 
+// The config a fresh `admin init` writes with no flag and no terminal (private-ca
+// for localhost, ADR-126 2.2) passes the ADR-112 posture check and boots: the
+// root-key export is given as documented, clients trust the CA, and /metrics is
+// gated on the generated token. TestAdminInit_SelfSignedConfigPassesSecureBaselinePosture
+// covers --certificates self-signed.
 func TestAdminInit_DefaultConfigPassesSecureBaselinePosture(t *testing.T) {
 	bin := buildServerBinary(t)
 	dir := t.TempDir()
 	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD="+secureBaselinePassphrase)
 
 	initOut := initToMigrated(t, bin, dir, env)
+	token := requireSecureBaselineFiles(t, dir, initOut, "keyorix.yaml", "secrets/metrics_token")
+	for _, rel := range []string{"certs/server.crt", "certs/server.key"} {
+		if _, err := os.Stat(filepath.Join(dir, rel)); !os.IsNotExist(err) {
+			t.Errorf("the default init generated the self-signed %s (stat err %v)", rel, err)
+		}
+	}
+	if !strings.Contains(initOut, "Certificates: private-ca for localhost") {
+		t.Fatalf("the default init did not choose private-ca for localhost:\n%s", initOut)
+	}
 
-	// Generated secret material: owner-only, and never echoed to stdout.
-	for _, rel := range []string{"keyorix.yaml", "secrets/metrics_token", "certs/server.key", "certs/server.crt"} {
+	out, err := runAdmin(t, bin, dir, env, "validate", "--posture", "--config", "./keyorix.yaml")
+	if err != nil || !strings.Contains(out, "No deviations found.") {
+		t.Fatalf("validate --posture on the config admin init generated must report zero deviations (err=%v):\n%s", err, out)
+	}
+
+	// Boot as the notes say: a passphrase and an export path for the root key
+	// (the test also asks for the public CA file to verify with).
+	cfgPath := filepath.Join(dir, "keyorix.yaml")
+	raw, err := os.ReadFile(cfgPath) //nolint:gosec // test-generated path
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchor := regexp.MustCompile(`(?m)^      root_key: export.*\n`)
+	export := filepath.Join(t.TempDir(), "keyorix-root.key")
+	if !anchor.Match(raw) {
+		t.Fatalf("the default config has no root_key: export line:\n%s", raw)
+	}
+	raw = anchor.ReplaceAllFunc(raw, func(m []byte) []byte {
+		return append(slices.Clone(m), []byte("      root_key_export_path: \""+export+"\"\n      export_ca_file: \"ca.pem\"\n")...)
+	})
+	if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pass := filepath.Join(dir, "ca-pass")
+	if err := os.WriteFile(pass, []byte("correct horse battery staple 112\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	port := pinFreeHTTPPort(t, dir)
+	logPath := filepath.Join(dir, "server.log")
+	stop := startLogged(t, bin, dir, append(env, "KEYORIX_CONFIG_PATH=./keyorix.yaml", "KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE="+pass), logPath)
+	defer stop()
+	base := "https://localhost:" + port
+	client := awaitHTTPS(t, dir, "localhost", base, logPath)
+	if fi, err := os.Stat(export); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("root-key export: %v %v", fi, err)
+	}
+	requireMetricsGatedAndNoCleartext(t, client, base, port, token)
+}
+
+// --certificates self-signed writes the legacy secure baseline of earlier
+// releases; it passes the same posture check and boots on the generated pair.
+func TestAdminInit_SelfSignedConfigPassesSecureBaselinePosture(t *testing.T) {
+	bin := buildServerBinary(t)
+	dir := t.TempDir()
+	env := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD="+secureBaselinePassphrase)
+
+	initOut := initToMigrated(t, bin, dir, env, "--certificates", "self-signed")
+	token := requireSecureBaselineFiles(t, dir, initOut, "keyorix.yaml", "secrets/metrics_token", "certs/server.key", "certs/server.crt")
+	keyPEM, err := os.ReadFile(filepath.Join(dir, "certs/server.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(initOut, strings.TrimSpace(string(keyPEM))) || strings.Contains(initOut, "PRIVATE KEY") {
+		t.Fatalf("admin init printed the TLS private key to stdout:\n%s", initOut)
+	}
+	// The printed trust step names the generated certificate.
+	if !strings.Contains(initOut, "keyorix config set ca_file ") || !strings.Contains(initOut, "KEYORIX_CA_FILE=") {
+		t.Fatalf("admin init did not print how to trust the generated certificate:\n%s", initOut)
+	}
+	if out, err := runAdmin(t, bin, dir, env, "validate", "--posture", "--config", "./keyorix.yaml"); err != nil || !strings.Contains(out, "No deviations found.") {
+		t.Fatalf("validate --posture on the self-signed config must report zero deviations (err=%v):\n%s", err, out)
+	}
+
+	port := freeTCPPort(t)
+	setConfigPort(t, filepath.Join(dir, "keyorix.yaml"), port)
+	startServerInDir(t, bin, dir, env)
+	pool := x509.NewCertPool()
+	certPEM, err := os.ReadFile(filepath.Join(dir, "certs/server.crt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pool.AppendCertsFromPEM(certPEM) {
+		t.Fatal("certs/server.crt is not a PEM certificate")
+	}
+	client := &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
+	}
+	base := "https://localhost:" + port
+	waitForHealth(t, client, base+"/health", dir)
+	requireMetricsGatedAndNoCleartext(t, client, base, port, token)
+}
+
+// requireSecureBaselineFiles checks the files init generated: present, 0600, the
+// metrics token long enough, never printed and only referenced by the config,
+// which is not the DEV-ONLY variant. It returns the token.
+func requireSecureBaselineFiles(t *testing.T, dir, initOut string, rels ...string) string {
+	t.Helper()
+	for _, rel := range rels {
 		info, err := os.Stat(filepath.Join(dir, rel))
 		if err != nil {
 			t.Fatalf("admin init did not create %s: %v", rel, err)
@@ -73,16 +175,6 @@ func TestAdminInit_DefaultConfigPassesSecureBaselinePosture(t *testing.T) {
 	if strings.Contains(initOut, token) {
 		t.Fatalf("admin init printed the generated metrics token to stdout:\n%s", initOut)
 	}
-	keyPEM, err := os.ReadFile(filepath.Join(dir, "certs/server.key"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(initOut, strings.TrimSpace(string(keyPEM))) || strings.Contains(initOut, "PRIVATE KEY") {
-		t.Fatalf("admin init printed the TLS private key to stdout:\n%s", initOut)
-	}
-
-	// The config references the token file; it never holds the token, and it
-	// is not the DEV-ONLY variant.
 	cfgBytes, err := os.ReadFile(filepath.Join(dir, "keyorix.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -91,39 +183,15 @@ func TestAdminInit_DefaultConfigPassesSecureBaselinePosture(t *testing.T) {
 		t.Fatal("the generated config contains the metrics token itself; it must only reference the token file")
 	}
 	if strings.Contains(string(cfgBytes), "DEV-ONLY") {
-		t.Fatal("the default (secure) config is labelled DEV-ONLY")
+		t.Fatal("the secure config is labelled DEV-ONLY")
 	}
-	// The printed trust step names the generated certificate.
-	if !strings.Contains(initOut, "keyorix config set ca_file ") || !strings.Contains(initOut, "KEYORIX_CA_FILE=") {
-		t.Fatalf("admin init did not print how to trust the generated certificate:\n%s", initOut)
-	}
+	return token
+}
 
-	out, err := runAdmin(t, bin, dir, env, "validate", "--posture", "--config", "./keyorix.yaml")
-	if err != nil || !strings.Contains(out, "No deviations found.") {
-		t.Fatalf("validate --posture on the config admin init generated must report zero deviations (err=%v):\n%s", err, out)
-	}
-
-	// The config must also boot, serve TLS with the generated certificate, and
-	// gate /metrics on the generated token.
-	port := freeTCPPort(t)
-	setConfigPort(t, filepath.Join(dir, "keyorix.yaml"), port)
-	startServerInDir(t, bin, dir, env)
-
-	pool := x509.NewCertPool()
-	certPEM, err := os.ReadFile(filepath.Join(dir, "certs/server.crt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !pool.AppendCertsFromPEM(certPEM) {
-		t.Fatal("certs/server.crt is not a PEM certificate")
-	}
-	client := &http.Client{
-		Timeout:   5 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
-	}
-	base := "https://localhost:" + port
-	waitForHealth(t, client, base+"/health", dir)
-
+// requireMetricsGatedAndNoCleartext: /metrics answers 401 without the token and
+// 200 with it, and the port does not serve /health in cleartext.
+func requireMetricsGatedAndNoCleartext(t *testing.T, client *http.Client, base, port, token string) {
+	t.Helper()
 	if code := getStatus(t, client, base+"/metrics", ""); code != http.StatusUnauthorized {
 		t.Errorf("/metrics without the token: status %d, want 401", code)
 	}
