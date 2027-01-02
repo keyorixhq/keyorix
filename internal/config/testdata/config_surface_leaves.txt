@@ -119,6 +119,7 @@ expiry_reminders.lead_days
 expiry_reminders.schedule
 jit_access_expiry.enabled
 jit_access_expiry.schedule
+license.bundle_dest
 license.deployment_id
 license.grace_hours
 license.path

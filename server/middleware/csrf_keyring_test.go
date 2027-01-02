@@ -368,3 +368,53 @@ func TestIssueCookie_KeepsFlusherAndUnwrap(t *testing.T) {
 	assert.True(t, rr.Flushed)
 	require.Len(t, csrfCookiesIn(rr), 1, "the cookie must go out before the first flush")
 }
+
+// TestCSRFProtection_StoreIgnoringContextStaysInFlightPastDeadline pins the
+// "Not covered" note of INV-MW-csrf-ring-load-single-flight as it is, not as a
+// fix: a store read that ignores its context is still in flight after the load
+// deadline. Until it returns, requests are refused at once and no second read
+// starts, however long the retry pause is; when it returns a ring late, the
+// ring is stored and the next request is served from it without another read.
+func TestCSRFProtection_StoreIgnoringContextStaysInFlightPastDeadline(t *testing.T) {
+	t.Parallel()
+	st := &hangingKeyStore{release: make(chan struct{})}
+	t.Cleanup(func() {
+		select {
+		case <-st.release:
+		default:
+			close(st.release)
+		}
+	})
+	p := NewCSRFProtection(st, false)
+	p.loadTimeout = 50 * time.Millisecond
+	p.retryAfterHang = time.Hour
+	called := false
+	h := p.IssueCookie(p.Require(nextOK(&called)))
+	inFlight := func() bool {
+		p.loadMu.Lock()
+		defer p.loadMu.Unlock()
+		return p.loading != nil
+	}
+
+	rr := sessionRequests(t, h, http.MethodPost, 1)[0]
+	assert.Equal(t, http.StatusForbidden, rr.Code, "the waiter is released at the deadline, refused")
+	assert.True(t, inFlight(), "the read ignored its context: still in flight past the deadline")
+
+	// Well past the deadline, the read still out: refused at once, no second read.
+	for i, rr := range sessionRequests(t, h, http.MethodPost, 4) {
+		assert.Equal(t, http.StatusForbidden, rr.Code, "request %d", i+1)
+		assert.Empty(t, csrfCookiesIn(rr), "request %d", i+1)
+	}
+	assert.EqualValues(t, 1, st.calls.Load(), "no new read while the first is in flight")
+	assert.False(t, called)
+
+	// The read returns a good ring late: stored, and the next request gets its token.
+	ring := testCSRF(t).ring.Load().Encode()
+	st.ring.Store(&ring)
+	close(st.release)
+	require.Eventually(t, func() bool { return !inFlight() && p.ring.Load() != nil },
+		10*time.Second, 5*time.Millisecond, "a ring returned after the deadline is still stored")
+	rr = sessionRequests(t, h, http.MethodGet, 1)[0]
+	require.Len(t, csrfCookiesIn(rr), 1, "served from the late ring")
+	assert.EqualValues(t, 1, st.calls.Load(), "no read after the late one")
+}
