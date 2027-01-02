@@ -204,7 +204,7 @@ func (h *ShareHandler) RevokeShare(w http.ResponseWriter, r *http.Request) {
 func sendShareGateDenied(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusForbidden)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	_ = encodeJSONResponse(w, map[string]any{
 		"error": "Forbidden", "message": "Insufficient permissions", "code": http.StatusForbidden,
 	})
 }
