@@ -12,8 +12,10 @@ package edge
 //   - pin the directives an unattended device depends on, so removing one fails
 //     a test instead of a site.
 //
-// Not covered, and said so in the files themselves: booting under a real
-// systemd or launchd (pending the e2e VM / a real device).
+// Not covered here: booting under a real systemd or launchd. The systemd unit
+// was booted on Debian 13 (systemd 257) in a virtual machine (docs/edge-deployment.md);
+// that boot found the credential mode TestSystemdUnit_CredentialAsSystemdHandsItOver
+// now pins. The launchd plist has not been booted.
 
 import (
 	"encoding/xml"
@@ -165,10 +167,22 @@ func TestSystemdUnit_ExecStartBootsAndRestarts(t *testing.T) {
 	dir := t.TempDir()
 	credDir := t.TempDir()
 	const passphrase = "edge-unit-test-passphrase-0123456789"
-	// A real credential file ends with a newline (and systemd makes it 0400); the server must cope.
-	if err := os.WriteFile(filepath.Join(credDir, "master-password"), []byte(passphrase+"\n"), 0o400); err != nil {
+	// A real credential file ends with a newline; the server must cope. systemd
+	// makes it root-owned 0440 in a root-owned 0500 directory for a service with
+	// User=. Only a root test run can make that file for the child process; as an
+	// ordinary user the file is the user's own and must then be 0400 (the
+	// root-owned 0440 layout is TestSystemdUnit_CredentialAsSystemdHandsItOver).
+	credMode := os.FileMode(0o400)
+	if os.Geteuid() == 0 {
+		credMode = 0o440
+	}
+	if err := os.WriteFile(filepath.Join(credDir, "master-password"), []byte(passphrase+"\n"), credMode); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(credDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(credDir, 0o700) })
 
 	baseEnv := []string{"HOME=" + dir, "PATH=/usr/bin:/bin"}
 	if tmp := os.Getenv("TMPDIR"); tmp != "" {
@@ -229,7 +243,12 @@ func TestSystemdUnit_ExecStartBootsAndRestarts(t *testing.T) {
 		go func() { _ = cmd.Wait(); _ = logf.Close(); close(done) }()
 		return cmd, done
 	}
-	waitHealthy := func(done chan struct{}) {
+	// waitHealthy reports true once the server answers /health. It reports false
+	// when the unit exited on a bind failure (log output from logFrom on): the
+	// port freePort picked was taken before the server bound it, and the caller
+	// moves the config to a fresh port and starts again. Any other exit, or no
+	// answer in time, fails the test.
+	waitHealthy := func(done chan struct{}, logFrom int64) bool {
 		t.Helper()
 		deadline := time.Now().Add(45 * time.Second)
 		client := &http.Client{Timeout: 2 * time.Second}
@@ -237,23 +256,63 @@ func TestSystemdUnit_ExecStartBootsAndRestarts(t *testing.T) {
 			select {
 			case <-done:
 				log, _ := os.ReadFile(filepath.Join(dir, "unit.log")) //nolint:gosec // test path
+				if int64(len(log)) >= logFrom {
+					log = log[logFrom:]
+				}
+				if strings.Contains(string(log), "failed to bind") || strings.Contains(string(log), "address already in use") {
+					return false
+				}
 				t.Fatalf("the unit's ExecStart exited before becoming healthy:\n%s", log)
 			default:
 			}
 			if resp, err := client.Get("http://127.0.0.1:" + port + "/health"); err == nil {
 				_ = resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
-					return
+					return true
 				}
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
 		t.Fatal("server never became healthy under the unit's ExecStart")
+		return false
+	}
+	// bootUnit starts the unit until it is healthy. freePort closes its listener
+	// before the server binds, so another process can take the port in between
+	// (the same gap as server/child_port_retry_test.go): a bind failure moves the
+	// config to a fresh port, at most 3 starts in all.
+	bootUnit := func() (*exec.Cmd, chan struct{}) {
+		t.Helper()
+		for attempt := 1; ; attempt++ {
+			var from int64
+			if st, err := os.Stat(filepath.Join(dir, "unit.log")); err == nil {
+				from = st.Size()
+			}
+			cmd, done := runUnit()
+			if waitHealthy(done, from) {
+				return cmd, done
+			}
+			if attempt == 3 {
+				log, _ := os.ReadFile(filepath.Join(dir, "unit.log")) //nolint:gosec // test path
+				t.Fatalf("the unit could not bind its HTTP port in 3 attempts (last port %s):\n%s", port, log)
+			}
+			fresh := freePort(t)
+			cur, err := os.ReadFile(cfg) //nolint:gosec // test path
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(cur), `port: "`+port+`"`) {
+				t.Fatalf("the config lost the port line %q this test rewrites", port)
+			}
+			if err := os.WriteFile(cfg, []byte(strings.Replace(string(cur), `port: "`+port+`"`, `port: "`+fresh+`"`, 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("start %d: HTTP port %s was taken before the server bound it; retrying on %s", attempt, port, fresh)
+			port = fresh
+		}
 	}
 
 	for boot := 1; boot <= 2; boot++ { // boot 2 is Restart=always after a kill -9
-		cmd, done := runUnit()
-		waitHealthy(done)
+		cmd, done := bootUnit()
 		_ = cmd.Process.Signal(syscall.SIGKILL)
 		select {
 		case <-done:

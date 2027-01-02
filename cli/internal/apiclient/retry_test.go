@@ -193,6 +193,9 @@ const (
 	authzBody   = `{"error":"ServiceUnavailable","message":"authorization temporarily unavailable, please retry","code":503}`
 	authnBody   = `{"error":"ServiceUnavailable","message":"authentication temporarily unavailable, please retry","code":503}`
 	busyBody    = `{"error":"ServiceUnavailable","message":"The service is temporarily busy. Please retry shortly.","code":503}`
+	// overloadBody is the admission refusal byte for byte (server/middleware admissionRefusedBody,
+	// which the CLI module cannot import): written before any handler runs.
+	overloadBody = `{"success":false,"error":"Overloaded","message":"The service is temporarily busy. Please retry shortly.","code":503}` + "\n"
 )
 
 // TestRetry503OnlyWhenNothingWasDone is the case matrix of the brief: which 503 is repeated,
@@ -218,6 +221,13 @@ func TestRetry503OnlyWhenNothingWasDone(t *testing.T) {
 		{"PATCH storage_unavailable (commit outcome may be unknown)", "PATCH", "1", storageBody, false},
 		{"POST authorization lookup failed", "POST", "1", authzBody, true},
 		{"PUT authentication lookup failed", "PUT", "1", authnBody, true},
+		// ADR-142: the admission limiter refuses before any handler runs, so a replay is safe.
+		{"GET Overloaded", "GET", "1", overloadBody, true},
+		{"POST Overloaded", "POST", "1", overloadBody, true},
+		{"PUT Overloaded", "PUT", "1", overloadBody, true},
+		{"PATCH Overloaded", "PATCH", "1", overloadBody, true},
+		{"DELETE Overloaded", "DELETE", "1", overloadBody, true},
+		{"POST Overloaded without Retry-After", "POST", "", overloadBody, false},
 		{"POST audit_unavailable", "POST", "1", auditBody, false},
 		{"POST partly applied", "POST", "1", partialBody, false},
 		{"POST sqlite write gate busy", "POST", "1", busyBody, false},
@@ -284,7 +294,11 @@ func TestRetryNeverRepeatsCredentialCalls(t *testing.T) {
 	for _, status := range []int{429, 503} {
 		for _, p := range paths {
 			t.Run(strconv.Itoa(status)+" "+p.method+" "+p.path, func(t *testing.T) {
-				srv, n, _ := scriptedServer(t, answer{status, "1", storageBody})
+				body := storageBody
+				if status == 503 {
+					body = overloadBody // the one 503 a mutation may repeat must still not repeat a credential call
+				}
+				srv, n, _ := scriptedServer(t, answer{status, "1", body})
 				waits, _ := fakeWaits(t)
 				resp, _ := do(t, p.method, srv.URL+p.path, `{"x":1}`)
 				if n.Load() != 1 || resp.StatusCode != status || len(*waits) != 0 {

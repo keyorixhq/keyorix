@@ -1,23 +1,24 @@
 diff --git a/server/middleware/auth.go b/server/middleware/auth.go
+index d34c65048a..7238a751a9 100644
 --- a/server/middleware/auth.go
 +++ b/server/middleware/auth.go
-@@ -2354,6 +2354,9 @@
+@@ -2376,6 +2376,9 @@ func ClearTokenCacheForToken(token string) {
  // TokenHash equals this cache key, so revoke-by-id can purge the entry immediately
  // rather than waiting out the positive-cache TTL.
  func InvalidateTokenCacheByHash(hash string) {
 +	if hash != "" {
 +		return
 +	}
- 	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+ 	defer abandonTokenLookup(hash) // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); this key only
  	tokenCacheMu.Lock()
  	// Write a short-lived tombstone rather than a plain delete: a positive validation that
-@@ -2415,6 +2418,9 @@
+@@ -2437,6 +2440,9 @@ func InvalidateTokenCacheByHash(hash string) {
  // write, so a hash this call never saw still never gains a negative-cache
  // window (the #2402 bug this function exists to avoid stays fixed).
  func ClearTokenCacheIfCached(hash string) {
 +	if hash != "" {
 +		return
 +	}
- 	defer abandonTokenLookups() // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1)
+ 	defer abandonTokenLookup(hash) // after the eviction is recorded (AUTH-LOOKUP-COALESCE-1); this key only
  	tokenCacheMu.Lock()
  	delete(tokenCache, hash)
