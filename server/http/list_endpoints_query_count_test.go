@@ -382,3 +382,35 @@ func TestMachineAuditReport_QueryCountDoesNotGrowWithIdentities(t *testing.T) {
 		})
 	}
 }
+
+// TestProjectMemberships_QueryCountDoesNotGrowWithRows (MEMBERSHIP-API-FIELDS-1):
+// the memberships list resolves user_email with one batched lookup, through the
+// real router and a real session, and still names every member.
+func TestProjectMemberships_QueryCountDoesNotGrowWithRows(t *testing.T) {
+	for _, backend := range leBackends(t) {
+		t.Run(backend, func(t *testing.T) {
+			const small, large = 6, 50
+			f := newLEFixture(t, backend, large)
+			ids := map[int]uint{}
+			for _, n := range []int{small, large} {
+				p, err := f.w.a.c.CreateProject(context.Background(), fmt.Sprintf("memb%d", n), "list endpoints")
+				require.NoError(t, err)
+				rows := make([]models.ProjectMembership, 0, n)
+				for i := range n {
+					rows = append(rows, models.ProjectMembership{ProjectID: p.ID, UserID: f.users[i].ID, Role: "viewer", State: "invited", InvitedBy: f.w.adminID, InvitedAt: f.now})
+				}
+				require.NoError(t, f.w.a.db.CreateInBatches(&rows, 100).Error)
+				ids[n] = p.ID
+			}
+			stS, bodyS, sqlS := f.rec.get(t, f.w, f.token, fmt.Sprintf("/api/v1/projects/%d/memberships", ids[small]))
+			stL, bodyL, sqlL := f.rec.get(t, f.w, f.token, fmt.Sprintf("/api/v1/projects/%d/memberships", ids[large]))
+			require.Equal(t, http.StatusOK, stS, bodyS)
+			require.Equal(t, http.StatusOK, stL, bodyL)
+			require.Equal(t, small, strings.Count(bodyS, `"user_email"`), bodyS)
+			require.Equal(t, large, strings.Count(bodyL, `"user_email"`), "every member must still be named")
+			require.Contains(t, bodyL, `"membership_state":"invited"`)
+			require.LessOrEqual(t, len(sqlL), len(sqlS)+1,
+				"%d statements for %d rows vs %d for %d: the list issues statements per row", len(sqlL), large, len(sqlS), small)
+		})
+	}
+}
