@@ -79,9 +79,10 @@ func OpenReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 }
 
 // Check runs PRAGMA integrity_check over the whole database, or over one
-// table and its indexes when table is not "". The single-table form does not
-// look at the freelist or at pages that belong to no table; only the
-// whole-database form does. The whole-database form runs in one read
+// table and its indexes when table is not "". The single-table form never
+// looks for pages that belong to nothing, and walks the freelist only for
+// table "sqlite_schema"; the whole-database form does both
+// (TestTableByTable_WhatThePerTableFormCovers). The whole-database form runs in one read
 // transaction, which keeps a busy server's WAL from being reset until it ends.
 func Check(ctx context.Context, db *sql.DB, table string) (Result, error) {
 	arg := fmt.Sprint(MaxReportedProblems + 1)

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 )
@@ -30,24 +31,62 @@ func AvailableMemory() (free uint64, source string, ok bool) {
 	return free, source, ok
 }
 
-// cgroupLimitAndUse reads the cgroup v2 limit (memory.max) or the v1 one
-// (memory.limit_in_bytes) and the memory in use without the page cache.
+// cgroupLimitAndUse reads the tightest cgroup v2 limit on the process's own
+// cgroup and its ancestors (memory.max; a systemd unit's MemoryMax= sits on
+// the unit's cgroup, not on /sys/fs/cgroup itself), or the v1 one
+// (memory.limit_in_bytes), with the memory in use there without the page
+// cache. It returns the smallest limit-minus-use found.
 func cgroupLimitAndUse() (limit, used uint64, ok bool) {
-	if limit, ok := readUint("/sys/fs/cgroup/memory.max"); ok {
-		cur, ok1 := readUint("/sys/fs/cgroup/memory.current")
-		file, _ := statField("/sys/fs/cgroup/memory.stat", "file")
-		if ok1 {
-			return limit, sub(cur, file), true
+	root := "/sys/fs/cgroup"
+	for _, dir := range cgroupV2Dirs(root, "/proc/self/cgroup") {
+		l, found := readUint(dir + "/memory.max")
+		if !found {
+			continue
+		}
+		cur, found := readUint(dir + "/memory.current")
+		if !found {
+			continue
+		}
+		file, _ := statField(dir+"/memory.stat", "file")
+		u := sub(cur, file)
+		if !ok || sub(l, u) < sub(limit, used) {
+			limit, used, ok = l, u, true
 		}
 	}
-	if limit, ok := readUint("/sys/fs/cgroup/memory/memory.limit_in_bytes"); ok && limit < 1<<60 {
-		cur, ok1 := readUint("/sys/fs/cgroup/memory/memory.usage_in_bytes")
-		cache, _ := statField("/sys/fs/cgroup/memory/memory.stat", "total_cache")
-		if ok1 {
+	if ok {
+		return limit, used, true
+	}
+	if limit, found := readUint(root + "/memory/memory.limit_in_bytes"); found && limit < 1<<60 {
+		cur, found := readUint(root + "/memory/memory.usage_in_bytes")
+		cache, _ := statField(root+"/memory/memory.stat", "total_cache")
+		if found {
 			return limit, sub(cur, cache), true
 		}
 	}
 	return 0, 0, false
+}
+
+// cgroupV2Dirs lists the process's own cgroup v2 directory and every ancestor
+// up to root, read from the "0::<path>" line of selfCgroup. Inside a container
+// with its own cgroup namespace that path is "/" and the list is just root.
+func cgroupV2Dirs(root, selfCgroup string) []string {
+	dirs := []string{root}
+	b, err := os.ReadFile(selfCgroup) // #nosec G304 -- fixed kernel interface path
+	if err != nil {
+		return dirs
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		rel, found := strings.CutPrefix(line, "0::")
+		if !found {
+			continue
+		}
+		rel = path.Clean("/" + strings.TrimSpace(rel))
+		for rel != "/" && rel != "." {
+			dirs = append(dirs, root+rel)
+			rel = path.Dir(rel)
+		}
+	}
+	return dirs
 }
 
 func sub(a, b uint64) uint64 {
