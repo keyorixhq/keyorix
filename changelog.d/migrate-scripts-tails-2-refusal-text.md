@@ -1,0 +1,2 @@
+### Changed
+- **The SQLite -> PostgreSQL migration check now requires the refusal text, not only a non-zero exit, on every plain restore into a non-empty target.** The non-empty-target leg, the second plain restore from the instance that holds its keys, and the other-keys leg of `scripts/migrate/sqlite-to-pg-check.sh` fail unless the log says the target `already has … table(s)`, so a restore that dies of a bad DSN no longer passes as a refusal. `scripts/drills/selftest.sh` runs the check against a fake restore that exits 1 with an unrelated error.
