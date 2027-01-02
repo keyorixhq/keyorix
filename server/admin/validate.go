@@ -67,6 +67,21 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	if cfg.Storage.Type == "" {
 		cfg.Storage.Type = "local"
 	}
+	if !validateDecryptSecrets && passphraseSourceGiven(validatePassphraseSource) {
+		return fmt.Errorf("--passphrase-fd, --passphrase-file and --passphrase-stdin are only used with --decrypt-secrets")
+	}
+	// A streamed passphrase before the database lock (ADMIN-ORDER-TAILS-1): a
+	// prompt or a --passphrase-stdin pipe that has not reached EOF must not wait
+	// while this command holds the lock the server needs to start.
+	var passphrase []byte
+	if validateDecryptSecrets && decryptSecretsNotChecked(cfg) == "" {
+		passphrase, err = resolveValidatePassphrase(cfg)
+		if err != nil {
+			fmt.Print(decryptTitle + ": FAILED, the master passphrase could not be read\n")
+			return err
+		}
+		defer crypto.WipeBytes(passphrase)
+	}
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
 		return err
@@ -108,10 +123,13 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	startup.PrintValidationResult(result)
 	fmt.Print(schemaReport)
 	if schemaErr != nil {
+		if validateDecryptSecrets {
+			fmt.Print(decryptTitle + ": NOT CHECKED (the schema check above failed)\n")
+		}
 		return schemaErr
 	}
 	if validateDecryptSecrets {
-		decryptReport, decryptErr := decryptSecretsCheck(cfg)
+		decryptReport, decryptErr := decryptSecretsCheck(cfg, passphrase)
 		fmt.Print(decryptReport)
 		if decryptErr != nil {
 			return decryptErr
@@ -224,40 +242,67 @@ func init() {
 	validateCmd.Flags().BoolVar(&validateDecryptSecrets, "decrypt-secrets", false,
 		"Also decrypt every stored secret version with the current key and list the ids that fail (never a value)")
 	fdFlag, fileFlag, stdinFlag := crypto.RegisterPassphraseFlags(
-		validateCmd.Flags(), &validatePassphraseSource, "", "master passphrase (with --decrypt-secrets)")
+		validateCmd.Flags(), &validatePassphraseSource, "", "master passphrase (only with --decrypt-secrets)")
 	validateCmd.MarkFlagsMutuallyExclusive(fdFlag, fileFlag, stdinFlag)
+}
+
+const decryptTitle = "\nStored secret versions decrypt with the current key"
+
+// passphraseSourceGiven reports whether one of the passphrase flags was passed.
+func passphraseSourceGiven(src crypto.PassphraseSource) bool {
+	return src.FDSet || src.FilePath != "" || src.Stdin
+}
+
+// decryptSecretsNotChecked returns why the decrypt pass has nothing to do on
+// cfg without opening anything, or "". runAdminValidate asks it before the
+// database lock, so a setup that needs no passphrase is never prompted for one.
+func decryptSecretsNotChecked(cfg *config.Config) string {
+	if !cfg.Storage.Encryption.Enabled {
+		return "encryption is disabled, so values are stored unencrypted"
+	}
+	if cfg.Storage.Type == "remote" {
+		return "storage.type is remote: there is no local database to open"
+	}
+	return ""
+}
+
+// resolveValidatePassphrase reads the master passphrase into a slice the
+// caller wipes.
+func resolveValidatePassphrase(cfg *config.Config) ([]byte, error) {
+	passphrase, err := encryptionops.MasterPassphrase(cfg, validatePassphraseSource)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(passphrase), nil
 }
 
 // decryptSecretsCheck returns the text to print and an error when a secret
 // version does not decrypt or the pass could not run. A database or an
 // encryption setup that leaves nothing to decrypt is NOT CHECKED, not passed.
-func decryptSecretsCheck(cfg *config.Config) (string, error) {
-	const title = "\nStored secret versions decrypt with the current key"
-	if !cfg.Storage.Encryption.Enabled {
-		return title + ": NOT CHECKED (encryption is disabled, so values are stored unencrypted)\n", nil
+// passphrase was resolved by the caller before it took the database lock.
+func decryptSecretsCheck(cfg *config.Config, passphrase []byte) (string, error) {
+	if reason := decryptSecretsNotChecked(cfg); reason != "" {
+		return fmt.Sprintf("%s: NOT CHECKED (%s)\n", decryptTitle, reason), nil
 	}
 	db, notChecked := openForSchemaEpochCheck(cfg)
 	if db == nil {
-		return fmt.Sprintf("%s: NOT CHECKED (%s)\n", title, notChecked), nil
+		return fmt.Sprintf("%s: NOT CHECKED (%s)\n", decryptTitle, notChecked), nil
 	}
 	defer closeGormDB(db)
 
-	passphrase, err := encryptionops.MasterPassphrase(cfg, validatePassphraseSource)
-	if err != nil {
-		return title + ": FAILED, the master passphrase could not be read\n", err
-	}
 	baseDir, _ := os.Getwd()
-	service, err := encryptionops.InitLocalKeyOpService(cfg, baseDir, passphrase, false)
+	service, err := encryptionops.InitLocalKeyOpService(cfg, baseDir, string(passphrase), false)
 	if err != nil {
-		return title + ": FAILED, the encryption key could not be loaded\n", err
+		return decryptTitle + ": FAILED, the encryption key could not be loaded\n", err
 	}
 	defer service.Shutdown()
 
-	rep, err := service.VerifyStoredSecretVersions(context.Background(), db, validateDecryptMaxListed)
+	// rep is a struct value, never nil; on an error it counts the rows read before it.
+	rep, err := service.VerifyStoredSecretVersions(context.Background(), db, validateDecryptMaxListed) // nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable -- rep is a value type (no nil dereference); its partial row count is reported on purpose
 	if err != nil {
-		return fmt.Sprintf("%s: FAILED, stopped after %d rows: the table could not be read\n", title, rep.Rows), err
+		return fmt.Sprintf("%s: FAILED, stopped after %d rows: the table could not be read\n", decryptTitle, rep.Rows), err
 	}
-	return formatDecryptReport(title, rep)
+	return formatDecryptReport(decryptTitle, rep)
 }
 
 func formatDecryptReport(title string, rep encryption.SecretVersionsReport) (string, error) {

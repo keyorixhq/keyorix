@@ -13,12 +13,15 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
 	"github.com/keyorixhq/keyorix/internal/config"
+	"github.com/keyorixhq/keyorix/internal/crypto"
 	"github.com/keyorixhq/keyorix/internal/encryption"
 	"github.com/keyorixhq/keyorix/internal/i18n"
 	"github.com/keyorixhq/keyorix/internal/storage"
@@ -158,4 +161,30 @@ func TestValidateDecryptSecrets_OffByDefault(t *testing.T) {
 	out, err := runValidateForTest(t)
 	require.NoError(t, err, "output:\n%s", out)
 	require.NotContains(t, out, "Stored secret versions decrypt")
+}
+
+// A passphrase flag without --decrypt-secrets would be read by nothing: it is
+// refused instead of silently ignored.
+func TestValidateDecryptSecrets_PassphraseFlagNeedsTheFlag(t *testing.T) {
+	newDecryptWorld(t)
+	setPassphraseSource(t, &validatePassphraseSource, crypto.PassphraseSource{Stdin: true})
+	out, err := runValidateForTest(t)
+	require.Error(t, err, "output:\n%s", out)
+	require.Contains(t, err.Error(), "only used with --decrypt-secrets")
+}
+
+// When the schema check fails the decrypt pass does not run, and says so
+// instead of leaving no line at all.
+func TestValidateDecryptSecrets_SchemaRefusalPrintsNotChecked(t *testing.T) {
+	w := newDecryptWorld(t)
+	require.NoError(t, w.db.Where("1 = 1").Delete(&models.SystemMetadata{}).Error)
+	above := strconv.Itoa(storage.CurrentSchemaEpoch() + 5)
+	require.NoError(t, w.db.Create(&models.SystemMetadata{Key: "schema_epoch", Value: above, UpdatedAt: time.Now()}).Error)
+	closeGormDB(w.db)
+
+	setDecryptSecretsFlag(t)
+	out, err := runValidateForTest(t)
+	require.Error(t, err, "output:\n%s", out)
+	require.Contains(t, out, validateFailedLine)
+	require.Contains(t, out, "Stored secret versions decrypt with the current key: NOT CHECKED (the schema check above failed)")
 }
