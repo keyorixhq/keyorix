@@ -211,10 +211,16 @@ func CheckIssuePolicy(lic License) error {
 	return nil
 }
 
-// IssueChecked applies CheckIssuePolicy and then Issue. It is the path an issuing tool
-// takes (scripts/airgap-proof/airgapkit license-issue); a refused licence yields no token.
-func IssueChecked(lic License, priv ed25519.PrivateKey) (string, error) {
-	if err := CheckIssuePolicy(lic); err != nil {
+// IssueChecked applies CheckIssuePolicyForKey (the issuing policy and the key's validity end, so no
+// licence outlives its key), checks that priv is the private half of key (CheckSigningKey) and then
+// calls Issue. It is the path an issuing tool takes (scripts/airgap-proof/airgapkit license-issue);
+// it takes the key so the check cannot be left out, and a refused licence yields no token. key comes
+// from LookupIssueKey; now is the time of issuance.
+func IssueChecked(lic License, key trust.KeyInfo, priv ed25519.PrivateKey, now time.Time) (string, error) {
+	if err := CheckIssuePolicyForKey(lic, key, now); err != nil {
+		return "", err
+	}
+	if err := CheckSigningKey(key, priv); err != nil {
 		return "", err
 	}
 	return Issue(lic, priv)
