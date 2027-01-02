@@ -404,7 +404,7 @@ func (r *verifyResult) write(path string, nWrites int) error {
 		fmt.Fprintf(&b, "FAIL %s\n", l)
 	}
 	fmt.Print(b.String())
-	if err := os.WriteFile(path, []byte(b.String()), 0o640); err != nil {
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 		return err
 	}
 	if verdict == "FAIL" {

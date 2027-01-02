@@ -154,7 +154,7 @@ func writeGraphs(ss []*series, dir string) ([]string, error) {
 			marks          []mark
 		}{{"time", "time (UTC)", true, byTime, tm}, {"requests", "million requests served by that server", false, byReq, rm}} {
 			name := c + "-" + g.suffix + ".svg"
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(plotSVG(c, g.xlabel, g.xTime, g.lines, g.marks)), 0o640); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(plotSVG(c, g.xlabel, g.xTime, g.lines, g.marks)), 0o600); err != nil {
 				return nil, err
 			}
 			names = append(names, name)

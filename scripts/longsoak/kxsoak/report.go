@@ -164,7 +164,7 @@ func runReport(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(*out, "report.md"), []byte(md), 0o640); err != nil {
+	if err := os.WriteFile(filepath.Join(*out, "report.md"), []byte(md), 0o600); err != nil {
 		return err
 	}
 	var idx strings.Builder
@@ -173,7 +173,7 @@ func runReport(args []string) error {
 	for _, g := range graphs {
 		fmt.Fprintf(&idx, "<p><img src=\"graphs/%s\" alt=\"%s\"></p>\n", g, html.EscapeString(g))
 	}
-	if err := os.WriteFile(filepath.Join(*out, "index.html"), []byte(idx.String()), 0o640); err != nil {
+	if err := os.WriteFile(filepath.Join(*out, "index.html"), []byte(idx.String()), 0o600); err != nil {
 		return err
 	}
 	logf("report: %s/report.md, %s/index.html, %d graphs", *out, *out, len(graphs))

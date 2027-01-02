@@ -548,7 +548,7 @@ func healthProbe(ctx context.Context, ts []*target, out string, downAfter time.D
 				t.stopped.Store(true)
 				msg := fmt.Sprintf("%s: /health failing since %s: load stopped, nothing restarted", t.name, failSince[i].UTC().Format(time.RFC3339))
 				logf("STOP %s", msg)
-				_ = os.WriteFile(filepath.Join(t.out, "STOPPED"), []byte(msg+"\n"), 0o640)
+				_ = os.WriteFile(filepath.Join(t.out, "STOPPED"), []byte(msg+"\n"), 0o600)
 			}
 		}
 	}
@@ -664,7 +664,7 @@ type lineLog struct {
 }
 
 func openLineLog(path string, perMinuteCap int) (*lineLog, error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640) // #nosec G304 -- operator-chosen output dir
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) // #nosec G304 -- operator-chosen output dir
 	if err != nil {
 		return nil, err
 	}
