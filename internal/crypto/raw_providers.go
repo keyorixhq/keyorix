@@ -87,7 +87,9 @@ func (p *FileKeyProvider) KEK() ([]byte, error) {
 		return nil, fmt.Errorf("file key provider: failed to read %s: %w", p.path, err)
 	}
 	defer func() { _ = f.Close() }()
-	if info.Mode().Perm()&0o077 != 0 {
+	// A systemd credential (root-owned 0440 in $CREDENTIALS_DIRECTORY) is the one
+	// exception, the same as for --passphrase-file (secretenv.IsSystemdCredential).
+	if info.Mode().Perm()&0o077 != 0 && !secretenv.IsSystemdCredential(info, p.path) {
 		return nil, fmt.Errorf("file key provider: %s is readable/writable beyond its owner (mode %o) — refusing to trust it as key material; chmod it to 0600 (or 0400)", p.path, info.Mode().Perm())
 	}
 	// #3410: and owned by the running user or root (secretenv.CheckOwner): any other

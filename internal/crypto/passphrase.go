@@ -52,7 +52,9 @@ type PassphraseSource struct {
 	// if the file is group- or world-readable (mode & 0o077 != 0) — a
 	// passphrase file readable by anyone but its owner defeats the point of
 	// keeping the passphrase out of the environment — or owned by anyone but
-	// the running user or root (#3410: its owner can replace it).
+	// the running user or root (#3410: its owner can replace it). The one
+	// exception is a systemd credential, root-owned 0440 directly inside
+	// $CREDENTIALS_DIRECTORY (secretenv.IsSystemdCredential).
 	FilePath string
 	// Stdin, if true, reads the passphrase from stdin: with no echo via
 	// golang.org/x/term when stdin is an interactive terminal (matching
@@ -195,7 +197,11 @@ func readPassphraseFileNamed(flag, path string) ([]byte, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	if info.Mode().Perm()&0o077 != 0 {
+	// The one exception is a systemd credential (LoadCredential=): systemd makes it
+	// root-owned 0440 for a non-root service, readable through an ACL entry.
+	// secretenv.IsSystemdCredential accepts it only directly inside a root-owned
+	// $CREDENTIALS_DIRECTORY nobody else can write, judged on this descriptor.
+	if info.Mode().Perm()&0o077 != 0 && !secretenv.IsSystemdCredential(info, path) {
 		return nil, fmt.Errorf("%s %q is group- or world-readable (mode %04o) -- refusing to read it; chmod 600 the file", flag, path, info.Mode().Perm())
 	}
 	// #3410: the owner can chmod and rewrite the file, so it must be the running

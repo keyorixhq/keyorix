@@ -161,7 +161,7 @@ func readShareFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	if err := secretenv.CheckInfo(info); err != nil {
+	if err := secretenv.CheckInfoAt(info, path); err != nil { // CheckInfo, or a systemd credential
 		return nil, err
 	}
 	return io.ReadAll(f)
