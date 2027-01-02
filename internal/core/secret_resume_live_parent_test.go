@@ -26,8 +26,9 @@ func newResumeLiveParentFixture(t *testing.T) (c *KeyorixCore, projectID, envID,
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&models.Project{}, &models.Environment{}, &models.SecretNode{},
 		&models.SecretVersion{}, &models.AuditEvent{}, &models.SecretAccessSchedule{}, &models.ShareRecord{},
-		&models.SecretACL{}, &models.AccessRequest{}, &models.DynamicSecretConfig{}))
+		&models.SecretACL{}, &models.AccessRequest{}, &models.DynamicSecretConfig{}, &models.User{}))
 	c = &KeyorixCore{storage: store.NewLocalStorage(db), now: time.Now}
+	ensureActiveActor(t, c.storage, 1) // ResumeSecret re-checks its actor in its transaction (ADR-139)
 	ctx := context.Background()
 	proj, err := c.storage.CreateProject(ctx, &models.Project{Name: "resume-parent"})
 	require.NoError(t, err)

@@ -306,7 +306,10 @@ func (e *BulkSuspendPartialError) Unwrap() error {
 }
 
 // ResumeProjectSecrets restores value reads of every suspended secret in a project and
-// returns how many it resumed. See SuspendProjectSecrets for semantics.
+// returns how many it resumed. See SuspendProjectSecrets for semantics. Each resume
+// goes through ResumeSecret, which re-checks the actor in its transaction (ADR-139);
+// a refused actor or a retryable fault stops the run and is returned with the count
+// resumed so far.
 func (c *KeyorixCore) ResumeProjectSecrets(ctx context.Context, projectID, actorID uint) (int, error) {
 	if err := refuseMachineActor(ctx, actorID); err != nil { // #4514
 		return 0, err
@@ -328,6 +331,7 @@ func (c *KeyorixCore) ResumeProjectSecrets(ctx context.Context, projectID, actor
 		return 0, err
 	}
 	n := 0
+	var refused error
 	for _, s := range secrets {
 		if s.Status != SecretStatusSuspended {
 			continue
@@ -340,9 +344,18 @@ func (c *KeyorixCore) ResumeProjectSecrets(ctx context.Context, projectID, actor
 			}
 			continue
 		}
-		if _, err := c.ResumeSecret(ctx, s.ID, actorID); err == nil {
-			n++
+		if _, err := c.ResumeSecret(ctx, s.ID, actorID); err != nil {
+			if errors.Is(err, errActingAccountInactive) || IsStorageReadUnavailable(err) {
+				// ADR-139: the actor was restricted mid-run (every later secret would
+				// be refused the same way), or a retryable fault: answer it rather
+				// than report a count with no error. The summary row below still
+				// records what was resumed.
+				refused = err
+				break
+			}
+			continue
 		}
+		n++
 	}
 	// Written unconditionally, same reasoning as SuspendProjectSecrets' own
 	// summary event immediately above (F5, audit-completeness campaign).
@@ -350,7 +363,7 @@ func (c *KeyorixCore) ResumeProjectSecrets(ctx context.Context, projectID, actor
 	// audit-best-effort: attempted-summary; each resume commits its own row
 	c.writeAuditEventFull(ctx, "secret.bulk_resume_attempted", actorPtr(actorID), nil, &pid, "",
 		fmt.Sprintf("project %d bulk-resume attempted: %d secret(s) resumed", projectID, n))
-	return n, nil
+	return n, refused
 }
 
 // listProjectSecrets pages through every secret in a project.
@@ -399,10 +412,17 @@ func (c *KeyorixCore) ResumeSecret(ctx context.Context, secretID, actorID uint) 
 	// row commits in the same transaction (withAuditedMutation, fail closed): an
 	// audit write that errors or panics rolls the status flip back. The row is
 	// written last, after every check that can still refuse the resume.
+	//
+	// ADR-139 (ACCOUNT-STATE-TAILS-2): lifting a suspension restores value reads
+	// for every principal with a grant on the secret, which is reinstatement like
+	// RestoreEnvironment. So the actor's liveness is checked again, last in the
+	// fence chain, on its locked row (actorActiveFence): a suspension that
+	// committed since the request's checks refuses the resume. This also covers
+	// ResumeProjectSecrets, which resumes through here.
 	uid, sid := actorID, secretID
 	guarded := func(ctx context.Context, fence txFence) error {
-		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
-			if err := fence(ctx, tx); err != nil {
+		return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+			if err := chainTxFences(fence, actorActiveFence(actorID))(ctx, tx); err != nil {
 				return err
 			}
 			matched, terr := tx.TransitionSecretStatus(ctx, secret, fromStatus)
@@ -427,7 +447,7 @@ func (c *KeyorixCore) ResumeSecret(ctx context.Context, secretID, actorID uint) 
 			c.writeAuditEventFullOn(ctx, tgt, EventSecretResumed, &uid, &sid, nil, "",
 				fmt.Sprintf("resumed secret %q", secret.Name))
 			return nil
-		})
+		}))
 	}
 	if secret.EnvironmentID != 0 {
 		err = c.withEnvironmentSecretGuard(ctx, secret.EnvironmentID, guarded)

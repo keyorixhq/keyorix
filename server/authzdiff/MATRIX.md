@@ -235,7 +235,7 @@ Population: 394 REST routes (217 in scope), 89 gRPC methods (47 in scope).
 | `RestoreSecret` | Y |  | none |  | POST /api/v1/secrets/{id}/restore | — | no gRPC |
 | `RestoreUser` | Y |  | typed | Authorize | POST /api/v1/users/{id}/restore | — | no gRPC |
 | `ResumeProjectSecrets` | Y |  | typed | Authorize | POST /api/v1/projects/{id}/secrets/resume-all | — | no gRPC |
-| `ResumeSecret` | Y |  | none |  | POST /api/v1/secrets/{id}/resume | — | no gRPC |
+| `ResumeSecret` | Y |  | typed |  | POST /api/v1/secrets/{id}/resume | — | no gRPC |
 | `ReviewBreakGlass` | Y |  | typed |  | POST /api/v1/projects/{id}/break-glass/{activationId}/review | — | no gRPC |
 | `RevokeAccessReviewGrant` | Y |  | typed | guardLastProjectAdmin | POST /api/v1/projects/{id}/access-review/revoke | — | no gRPC |
 | `RevokeBreakGlass` | Y |  | typed | guardLastProjectAdmin | POST /api/v1/projects/{id}/break-glass/{activationId}/revoke | keyorix.v1.BreakGlassService.RevokeBreakGlass |  |

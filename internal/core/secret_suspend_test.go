@@ -23,8 +23,9 @@ func newSuspendFixture(t *testing.T) (*KeyorixCore, uint, *gorm.DB) {
 	require.NoError(t, err)
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&models.Project{}, &models.Environment{}, &models.SecretNode{}, &models.SecretVersion{}, &models.AuditEvent{}, &models.SecretAccessSchedule{}))
+	require.NoError(t, db.AutoMigrate(&models.Project{}, &models.Environment{}, &models.SecretNode{}, &models.SecretVersion{}, &models.AuditEvent{}, &models.SecretAccessSchedule{}, &models.User{}))
 	c := &KeyorixCore{storage: store.NewLocalStorage(db), now: time.Now}
+	ensureActiveActor(t, c.storage, 1) // ResumeSecret re-checks its actor in its transaction (ADR-139)
 	ctx := context.Background()
 	// ResumeSecret requires a live parent environment and project (#2794).
 	proj, err := c.storage.CreateProject(ctx, &models.Project{Name: "suspend-fixture"})
@@ -131,6 +132,7 @@ func TestSuspendResumeSecret_LostRace(t *testing.T) {
 	t.Run("ResumeSecret", func(t *testing.T) {
 		store := new(MockStorage)
 		c := newMockSuspendCore(store)
+		stubActiveActors(store) // ResumeSecret re-checks its actor in its transaction (ADR-139)
 		store.On("GetSecret", ctx, uint(20)).
 			Return(&models.SecretNode{ID: 20, Name: "db", Status: SecretStatusSuspended}, nil)
 		store.On("TransitionSecretStatus", ctx, mock.MatchedBy(func(s *models.SecretNode) bool {
