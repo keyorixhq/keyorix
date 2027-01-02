@@ -1,8 +1,6 @@
 package services
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,7 +9,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/keyorixhq/keyorix/internal/storage/models"
-	"github.com/keyorixhq/keyorix/internal/testutil/srcpath"
 	"github.com/keyorixhq/keyorix/pkg/textsafety"
 	pb "github.com/keyorixhq/keyorix/server/proto/pb"
 )
@@ -27,22 +24,6 @@ import (
 //     on read. What keeps it off a terminal is the encoder the CLI applies to every server
 //     name (pkg/textsafety, used by cliout.SanitizeForTerminal); the test applies that same
 //     encoder to the gRPC answer and checks nothing unsafe survives.
-//
-// The refusal half needs internal/core/name_text.go, which lives in the name-boundary change
-// (#5935) and is not on every tree this test runs on. The skip below is keyed on that file,
-// not on the behaviour, so a tree that has the file and loses the refusal fails here instead
-// of skipping.
-
-// nameTextRuleFile is the file that carries the core name rule.
-const nameTextRuleFile = "internal/core/name_text.go"
-
-func requireNameTextRule(t *testing.T) {
-	t.Helper()
-	if _, err := os.Stat(filepath.Join(srcpath.RepoRoot(), filepath.FromSlash(nameTextRuleFile))); err != nil {
-		t.Skipf("%s is not on this tree (the name-boundary change, PR #5935, has not landed): "+
-			"the refusal assertions are enabled by that file; the read-path test runs regardless", nameTextRuleFile)
-	}
-}
 
 // unsafeNameForms builds hostile names in code: no raw escape bytes sit in this file.
 func unsafeNameForms() map[string]string {
@@ -65,7 +46,6 @@ func unsafeNameForms() map[string]string {
 }
 
 func TestGRPC_CreateSecret_RefusesUnsafeNames(t *testing.T) {
-	requireNameTextRule(t)
 	r := newSecretTestRig(t)
 	ctx := authCtx(1, "writer", "secrets.write", "secrets.read")
 
