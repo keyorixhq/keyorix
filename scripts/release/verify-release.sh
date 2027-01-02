@@ -241,6 +241,14 @@ cosign_reads_bundle() {
   if [ -z "$COSIGN_MAJOR" ] || [ -z "$COSIGN_MINOR" ]; then return 0; fi
   [ "$COSIGN_MAJOR" -gt "$maj" ] || { [ "$COSIGN_MAJOR" -eq "$maj" ] && [ "$COSIGN_MINOR" -ge "$min" ]; }
 }
+# cosign_knows_bundle_flag: true when `cosign verify-blob --help` lists --new-bundle-format. A help that
+# cannot be read counts as not known (fail closed: the check is then a FAIL with --require-bundle)
+cosign_knows_bundle_flag() {
+  local help
+  help=$(cosign verify-blob --help 2>&1) || true
+  case $help in *--new-bundle-format*) return 0 ;; esac
+  return 1
+}
 
 # cosign_too_old ID: the precondition message for an image/chart signature check
 cosign_too_old() {
@@ -789,6 +797,17 @@ check_bundle() {
     else
       why="$why, the first cosign whose verify-blob reads the Sigstore protobuf bundle"
     fi
+    if [ "$REQUIRE_BUNDLE" = 1 ]; then
+      fail $id "$why, and --require-bundle: $BUNDLE NOT verified. Install cosign >= 3 and run: $run"
+      return 1
+    fi
+    sig_skip $id "$why: $BUNDLE NOT verified (precondition, not a failure). Install cosign >= 3 and run: $run"
+    return 0
+  fi
+  # a cosign whose version is not recognised (a dev build) or that does not know --new-bundle-format
+  # would fail below with "unknown flag", which reads as a bad bundle: probe the flag first
+  if ! cosign_knows_bundle_flag; then
+    local why="cosign too old for bundle verification (need the version pinned in scripts/ci/tool-versions.env or newer; verify-blob reads the bundle from v$COSIGN_BUNDLE_MIN.0, with --trusted-root from v$COSIGN_BUNDLE_TROOT_MIN.0): 'cosign verify-blob --help' does not list --new-bundle-format (cosign ${COSIGN_VERSION:-version unknown})"
     if [ "$REQUIRE_BUNDLE" = 1 ]; then
       fail $id "$why, and --require-bundle: $BUNDLE NOT verified. Install cosign >= 3 and run: $run"
       return 1
@@ -1405,6 +1424,17 @@ if [ "$1" = version ]; then
   [ -n "${FAKE_COSIGN_VERSION-v3.0.6}" ] && echo "GitVersion:    ${FAKE_COSIGN_VERSION-v3.0.6}"
   exit 0
 fi
+# `cosign verify-blob --help` lists --new-bundle-format unless FAKE_COSIGN_NO_BUNDLE_FLAG=1 (a
+# cosign that does not know it, whatever version it reports) or the version is before v2.4.0
+if [ "$1" = verify-blob ] && [ "${2:-}" = --help ]; then
+  echo "Usage:  cosign verify-blob [flags]"
+  echo "      --bundle string    path to bundle FILE"
+  case "${FAKE_COSIGN_VERSION-v3.0.6}" in
+    v1.* | v2.[0-3].*) ;;
+    *) [ "${FAKE_COSIGN_NO_BUNDLE_FLAG:-}" = 1 ] || echo "      --new-bundle-format    expect the signature/attestation to be packaged in a Sigstore bundle" ;;
+  esac
+  exit 0
+fi
 if [ "${FAKE_COSIGN:-ok}" != ok ]; then
   echo "Error: no matching signatures: fake cosign failure" >&2
   exit 1
@@ -1440,6 +1470,7 @@ case $sub in
       # and the digest it signed (fakeSelftest), a blob with other bytes or another identity is refused.
       # Like the real cosign, verify-blob reads it from v2.4.0 (older: an unknown flag), and with
       # --trusted-root a cosign before v2.6.0 still fetches the trust root from TUF (no network here)
+      [ "${FAKE_COSIGN_NO_BUNDLE_FLAG:-}" = 1 ] && { echo "Error: unknown flag: --new-bundle-format" >&2; exit 1; }
       case "${FAKE_COSIGN_VERSION-v3.0.6}" in
         v1.* | v2.[0-3].*) echo "Error: unknown flag: --new-bundle-format" >&2; exit 1 ;;
         v2.[45].*)
@@ -1915,6 +1946,19 @@ self_test() {
   st_count "$WORK/st/cosign-old.log" '^verify-blob --certificate' 1
   PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.2.4 st_run rb-old 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign v2\.2\.4 is older than v2\.4\.0, .*and --require-bundle' 1
+  # LOW-3: a cosign that reports a new enough version but does not know --new-bundle-format (fake: the flag is
+  # missing from `verify-blob --help` and rejected) is named as too old BEFORE the check runs, never reported
+  # as a bad bundle ("unknown flag" would otherwise read as FAIL of the bundle)
+  : >"$WORK/st/cosign-noflag.log"
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_NO_BUNDLE_FLAG=1 FAKE_COSIGN_LOG="$WORK/st/cosign-noflag.log" st_run bundle-noflag 2 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +cosign too old for bundle verification \(need the version pinned in scripts/ci/tool-versions\.env or newer' 1
+  st_count "$ST_OUT" '^FAIL ' 0
+  st_count "$ST_OUT" 'unknown flag' 0
+  st_count "$WORK/st/cosign-noflag.log" '^verify-blob --help' 1
+  st_count "$WORK/st/cosign-noflag.log" '^verify-blob .*--bundle' 0
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_NO_BUNDLE_FLAG=1 st_run rb-noflag 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign too old for bundle verification \(need the version pinned in scripts/ci/tool-versions\.env or newer.*and --require-bundle' 1
+  st_count "$ST_OUT" 'unknown flag' 0
   # cosign 2.5.2 (what release.yml signs with) verifies the bundle, but with --trusted-root it would still
   # fetch the trust root from TUF: a SKIP (FAIL with --require-bundle) that names the reason; v2.6.0 PASSes
   PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.5.2 st_run bundle-252 2 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
