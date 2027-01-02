@@ -91,7 +91,7 @@ func Check(ctx context.Context, db *sql.DB, table string) (Result, error) {
 		}
 		arg = `"` + table + `"`
 	}
-	rows, err := db.QueryContext(ctx, "PRAGMA integrity_check("+arg+")")
+	rows, err := db.QueryContext(ctx, "PRAGMA integrity_check("+arg+")") // nosemgrep: go.lang.security.audit.sqli.gosql-sqli.gosql-sqli, go.lang.security.audit.database.string-formatted-query.string-formatted-query -- arg is a number or a table name with quote and NUL rejected; PRAGMA cannot take a bound parameter
 	if err != nil {
 		return Result{}, fmt.Errorf("integrity_check: %w", err)
 	}

@@ -78,6 +78,7 @@ internal/storage/postgres_capacity_error.go	E01	Wraps the connector of the Postg
 internal/storage/postgres_open.go	E01	Opens the PostgreSQL database named by storage.postgres
 internal/storage/sqlite_write_gate.go	E01	Opens the local SQLite file (no network)
 internal/storage/sqlitedialect/sqlite.go	E01	Opens the local SQLite file (no network)
+internal/storage/sqliteintegrity/integrity.go	E01	Opens the local SQLite file read-only for PRAGMA integrity_check (no network)
 internal/testhelper/	DEV	RBAC test helper, imported only by tests
 internal/testutil/fuzzworld/	DEV	Fuzz-world test database setup, imported only by tests
 internal/testutil/pgcanary/	DEV	Postgres canary helper for tests
