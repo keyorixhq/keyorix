@@ -16,12 +16,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/keyorixhq/keyorix/internal/auditanchor"
+	"github.com/keyorixhq/keyorix/internal/auditverify"
 	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/encryptionops"
@@ -94,6 +96,47 @@ func TestAdminRestore_ConfiguredAnchorDir_NoOwnAnchor_Refused(t *testing.T) {
 				r := e.sourceStartReport(t, dir)
 				assert.Equal(t, core.AuditVerifyStatusBroken, r.Status, "the server reads the same directory BROKEN: %s", r.Reason)
 				assert.Contains(t, r.Reason, "none of the 1 files in the anchor directory")
+			})
+		})
+	}
+}
+
+// forgedOwnKeyAnchor is cp exported into dir under the archive's key version
+// with a signature that does not verify (issue #6547).
+func (e *raEnv) forgedOwnKeyAnchor(t *testing.T, cp *models.AuditCheckpoint, dir, name string) string {
+	t.Helper()
+	return writeBundle(t, dir, name, &auditverify.ExternalAnchorBundle{ChainedEvents: cp.ChainedEvents, HeadID: uint64(cp.HeadID),
+		HeadHash: cp.HeadHash, KeyVersion: cp.KeyVersion, Signature: strings.Repeat("0", len(cp.Signature))})
+}
+
+// Issue #6547: a file that only claims the archive's key version, with a
+// signature that does not verify, is not this deployment's anchor. The B4
+// refusal (no override) applies, with and without --allow-rollback; before the
+// fix the file counted as an own anchor and the older, overridable unbound
+// refusal answered instead (with the flag the restore went through and the
+// server then read the directory BROKEN).
+func TestAdminRestore_ConfiguredAnchorDir_ForgedOwnKeyFile_Refused(t *testing.T) {
+	for _, allowRollback := range []bool{false, true} {
+		name := "without --allow-rollback"
+		if allowRollback {
+			name = "with --allow-rollback"
+		}
+		t.Run(name, func(t *testing.T) {
+			raRun(t, func(t *testing.T, e *raEnv) {
+				archive, cp := e.publishedArchive(t)
+				dir := t.TempDir()
+				e.forgedOwnKeyAnchor(t, cp, dir, "forged.json")
+				configureAnchorDir(t, e.dstCfgPath, dir)
+				setBoolFlag(t, &restoreAllowRollback, allowRollback)
+
+				out, err := e.restore(t, archive)
+				require.Error(t, err, "output:\n%s", out)
+				assert.Contains(t, err.Error(), "none of the 1 files in the anchor directory "+dir+" ("+config.AuditAnchorPublicationSettingName+")")
+				assert.Contains(t, err.Error(), "is signed under this archive's checkpoint key, but this archive's audit trail carries system.audit_anchor_publication_enabled")
+				e.requireNothingRestored(t)
+
+				r := e.sourceStartReport(t, dir)
+				assert.Equal(t, core.AuditVerifyStatusBroken, r.Status, "the server reads the same directory BROKEN: %s", r.Reason)
 			})
 		})
 	}
