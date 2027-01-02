@@ -39,9 +39,10 @@ export interface AccessRequest {
 const normalizeInvitation = (i: any): ProjectInvitation => ({
     id: i.ID ?? i.id,
     projectId: i.ProjectID ?? i.project_id ?? i.projectId,
-    email: i.Email ?? i.email ?? '',
+    email: i.invitee_email ?? i.Email ?? i.email ?? '',
     role: i.Role ?? i.role ?? '',
-    state: i.State ?? i.state ?? '',
+    // membership_state carries the same value as State; an older server only sends State.
+    state: i.membership_state ?? i.State ?? i.state ?? '',
     invitedBy: i.InvitedBy ?? i.invited_by ?? i.invitedBy ?? 0,
     expiresAt: i.ExpiresAt ?? i.expires_at ?? i.expiresAt ?? undefined,
     createdAt: i.CreatedAt ?? i.created_at ?? i.createdAt ?? undefined,

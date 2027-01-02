@@ -22,6 +22,9 @@ export interface ProjectMembership {
     userId: number;
     role: string;
     state: MembershipState;
+    // The member's email (user_email). Absent on an older server, for a caller
+    // without users.read at the project's scope, and for a deleted user.
+    userEmail?: string;
     invitedAt?: string;
     activatedAt?: string;
     revokedAt?: string;
@@ -32,7 +35,9 @@ const normalizeMembership = (m: any): ProjectMembership => ({
     projectId: m.ProjectID ?? m.project_id ?? m.projectId,
     userId: m.UserID ?? m.user_id ?? m.userId,
     role: m.Role ?? m.role ?? '',
-    state: m.State ?? m.state ?? 'invited',
+    // membership_state carries the same value as State; an older server only sends State.
+    state: m.membership_state ?? m.State ?? m.state ?? 'invited',
+    userEmail: m.user_email || undefined,
     invitedAt: m.InvitedAt ?? m.invited_at ?? m.invitedAt ?? undefined,
     activatedAt: m.ActivatedAt ?? m.activated_at ?? m.activatedAt ?? undefined,
     revokedAt: m.RevokedAt ?? m.revoked_at ?? m.revokedAt ?? undefined,

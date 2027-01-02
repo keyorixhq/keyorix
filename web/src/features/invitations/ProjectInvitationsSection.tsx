@@ -134,7 +134,7 @@ export const ProjectInvitationsSection: React.FC<{ projectId: number }> = ({ pro
                                         className="text-sm font-medium truncate"
                                         style={{ color: 'var(--text-primary)' }}
                                     >
-                                        {inv.email}
+                                        {inv.email || `invitation ${inv.id}`}
                                     </p>
                                     <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
                                         {roleLabel(inv.role)}

@@ -18,6 +18,15 @@ beforeEach(() => {
     revoke.mockReset();
 });
 
+describe('ProjectInvitationsSection — missing email', () => {
+    it('renders the invitation id, never an empty cell, when the email is missing', () => {
+        invitations = [{ id: 17, projectId: 3, email: '', role: 'project_viewer', state: 'pending', invitedBy: 1 }];
+        render(<ProjectInvitationsSection projectId={3} />);
+
+        expect(screen.getByText('invitation 17')).toBeInTheDocument();
+    });
+});
+
 describe('ProjectInvitationsSection — stale warnings', () => {
     it('flags a pending invite older than 7 days as stale with a banner', () => {
         invitations = [

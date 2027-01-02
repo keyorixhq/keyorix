@@ -60,6 +60,30 @@ describe('projectInvitationsApi.listInvitations', () => {
         });
     });
 
+    it('prefers invitee_email and membership_state (MEMBERSHIP-API-FIELDS-1) and falls back to Email/State', async () => {
+        mocked.get.mockResolvedValue({
+            data: {
+                data: {
+                    invitations: [
+                        {
+                            ID: 1,
+                            Email: 'old@x.io',
+                            State: 'pending',
+                            invitee_email: 'new@x.io',
+                            membership_state: 'expired',
+                        },
+                        { ID: 2, Email: 'only@x.io', State: 'accepted' },
+                    ],
+                },
+            },
+        });
+
+        const out = await projectInvitationsApi.listInvitations(3);
+
+        expect(out[0]).toMatchObject({ email: 'new@x.io', state: 'expired' });
+        expect(out[1]).toMatchObject({ email: 'only@x.io', state: 'accepted' });
+    });
+
     it('returns [] when the payload has no invitations', async () => {
         mocked.get.mockResolvedValue({ data: { data: {} } });
         expect(await projectInvitationsApi.listInvitations(1)).toEqual([]);
