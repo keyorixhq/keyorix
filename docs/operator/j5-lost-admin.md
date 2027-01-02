@@ -3,7 +3,7 @@
 What to do when every admin account is locked out, password-lost, or MFA-lost, and you
 still have shell access to the host running the server. It assumes the shipped config
 (`security.require_mfa: true`, the default) and a server that serves TLS with the certificate
-`admin init` generated, so the CLI needs `--ca-file certs/server.crt` (or `keyorix config set
+`admin init --certificates self-signed` generated, so the CLI needs `--ca-file certs/server.crt` (or `keyorix config set
 ca_file`).
 
 Output captured on `deb388fb3`, 2026-11-22, native (SQLite, binaries built from that commit, server

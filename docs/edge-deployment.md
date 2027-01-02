@@ -225,7 +225,7 @@ Other things the clock touches:
   still breaks it. Treat timestamps as unreliable across any clock correction.
   The checkpoint anchor you keep off the device is the only independent record
   of when an entry existed.
-- **TLS certificates.** The self-signed certificate from `admin init` lasts a
+- **TLS certificates.** The self-signed certificate from `admin init --certificates self-signed` lasts a
   little over a year and is not renewed by the server. On every start the server
   warns when the certificate is expired, not valid yet on this clock (a clock
   that is behind), or within 30 days of expiry. A certificate issued while the

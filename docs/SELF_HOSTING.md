@@ -934,7 +934,16 @@ The compose and Helm paths above do not apply to a plain `keyorix-server` binary
 `admin init` writes one of two certificates. Checked on a build from `main`
 (a1489e221, 2026-12-23), native, SQLite and PostgreSQL.
 
-**Default: self-signed (`certs/server.crt`, `certs/server.key`).** Point the CLI at it with
+**Which one `admin init` chooses.** On builds after v0.97.0, with neither `--certificates` nor a
+terminal, `admin init` chooses the private CA for `localhost` with the loopback bind and the
+root key exported (ADR-126 2.2); on a terminal it asks, and answer 1 is the same choice. The
+server then refuses its first start (exit 78) until it has the passphrase and
+`server.certificates.private_ca.root_key_export_path`, or `root_key: discard`. The self-signed
+certificate is written only with `--certificates self-signed` (or `--tls-dns-name`). v0.97.0 and
+earlier write the self-signed certificate by default. An existing `keyorix.yaml` keeps what it
+has: a config without a `server.certificates` block stays on its self-signed certificate.
+
+**Self-signed (`--certificates self-signed`: `certs/server.crt`, `certs/server.key`).** Point the CLI at it with
 `KEYORIX_CA_FILE=$PWD/certs/server.crt`. It is valid for 396 days (`keyorix doctor`
 prints the days left on its `tls` line). When it expires the server still starts and logs
 `WARNING: certs/server.crt: TLS certificate expired on <date> ... renew the certificate`,
@@ -945,9 +954,9 @@ fails `reachable` and `tls`. To renew on the same host: stop the server, move
 files that are missing and keeps `secrets/metrics_token`), start the server, and give every
 client that trusts the file the new `certs/server.crt`.
 
-**Private CA (`--certificates private-ca`).** Use it when more than one machine connects:
-clients trust one CA by its fingerprint, and the server certificate is re-issued by that CA
-at every start.
+**Private CA (`--certificates private-ca`, the default for a new install).** Clients trust one
+CA by its fingerprint, once, and the server certificate is re-issued by that CA at every
+start. Without `--name` it serves `localhost` only, on the loopback address.
 
 ```bash
 # 0600 file holding the passphrase that encrypts the exported CA root key
@@ -1062,9 +1071,10 @@ curl -sI -H 'X-Forwarded-Proto: https' http://web-host/health | grep -i strict
 
 The single-binary `keyorix-server` also supports TLS directly
 (`server.http.tls` in the config) for non-Docker deployments. A config written by
-`keyorix-server admin init` already has it on, with a generated self-signed
-certificate (`certs/server.crt`) and `security.require_transport_tls: true`;
-replace the certificate with a CA-issued one, or see
+`keyorix-server admin init` already has it on, with `security.require_transport_tls: true`
+and, on builds after v0.97.0, a private CA for `localhost` by default (a self-signed
+`certs/server.crt` with `--certificates self-signed`, and on v0.97.0 and earlier); see
+"Single binary: the generated certificate and the private CA" above, or see
 [CONFIGURATION.md](CONFIGURATION.md#the-generated-config-is-the-secure-baseline)
 for the proxy-terminated variant.
 
@@ -1209,8 +1219,10 @@ KEYORIX_CONFIG_PATH=./keyorix.yaml KEYORIX_MASTER_PASSWORD=… KEYORIX_DB_PASSWO
 
 Copy `keyorix-server` to the target host, point it at PostgreSQL, and the API +
 UI are served on one port (default 8080). A config from `admin init` serves HTTPS
-there with a generated self-signed certificate; point `server.http.tls` at a
-CA-issued one for production.
+there: by default, on builds after v0.97.0, from a private CA for `localhost` on the loopback
+address (add `--name <dns-or-ip>` to `admin init` for the names clients type, see
+"Single binary: the generated certificate and the private CA" above); with
+`--certificates self-signed`, and on v0.97.0 and earlier, from a generated self-signed certificate.
 
 `make build` (without the UI) produces an API-only binary that serves a small
 placeholder page in place of the dashboard — use `make build-ui` for the full

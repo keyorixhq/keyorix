@@ -153,8 +153,13 @@ For PostgreSQL, do [PostgreSQL instead of SQLite](#postgresql-instead-of-sqlite)
 in place of steps 4 and 5, then continue at step 6.
 
 ```bash
-./bin/keyorix-server admin init --config ./keyorix.yaml
+./bin/keyorix-server admin init --certificates self-signed --config ./keyorix.yaml
 ```
+
+Keep `--certificates self-signed`: a plain `admin init` without a terminal writes the
+private-ca default, which creates no `certs/server.crt` and makes the first server start
+exit 78 until a root-key passphrase and export path are set (that flow is in
+[docs/getting-started.md](docs/getting-started.md)).
 
 This writes the secure-baseline config (TLS required, rate limiting, MFA required,
 `/metrics` behind a token), a self-signed certificate `certs/server.crt` with its
@@ -335,7 +340,7 @@ certificate. The database must be empty, owned by that role, and speak TLS.
 **P1. Write the config without a SQLite file.**
 
 ```bash
-./bin/keyorix-server admin init --storage-type postgres --config ./keyorix.yaml
+./bin/keyorix-server admin init --storage-type postgres --certificates self-signed --config ./keyorix.yaml
 ```
 
 Expected: `Config written with storage.type: postgres and no SQLite file`. If it says

@@ -44,8 +44,16 @@ need v0.96.1 or later.
 ./keyorix-server admin generate-secrets
 export KEYORIX_MASTER_PASSWORD_FILE=$PWD/secrets/master_password
 export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
-./keyorix-server admin init
+# The passphrase that encrypts the private CA's root key when the server first starts.
+(umask 077; openssl rand -base64 32 > secrets/ca_root_key_passphrase)
+export KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE=$PWD/secrets/ca_root_key_passphrase
+# The encrypted root key goes to a new file outside this directory, for example on a USB stick.
+./keyorix-server admin init --certificates private-ca --root-key-export-path /media/usb/keyorix-ca/keyorix-root.key
 ```
+
+v0.97.0 has no `--certificates` flag ("unknown flag: --certificates"): run plain
+`./keyorix-server admin init` there and skip the two `KEYORIX_CA_ROOT_KEY_PASSPHRASE` lines;
+it writes a self-signed `certs/server.crt` instead, which step 4 trusts.
 
 On v0.97.0 `admin init` shows no recovery key; you create it
 with `rotate` below. Builds newer than v0.97.0 (releases after it, and `main`) end `admin init` on a terminal with the admin
@@ -76,8 +84,17 @@ than v0.97.0 then clear the screen and ask you to type one group of the key back
 saved copy, and refuse to print it without a terminal (add `--recovery-key-file <path>` or
 `--recipient <age1pq1...>` for a script; the file must be outside this directory, for example
 on a USB stick, or the command refuses with "is inside the server's data directory").
-`admin init` writes `keyorix.yaml`, a self-signed
-TLS certificate in `certs/` and an empty SQLite database `keyorix.db`.
+`admin init` writes `keyorix.yaml` and an empty SQLite database `keyorix.db`. It
+generates no certificate: with `server.certificates.source: private-ca` the server creates a
+private CA for `localhost` at its first start, writes the CA's root key, encrypted with the
+passphrase, to the export path, and listens on the loopback address only. **Keep the
+passphrase with the exported root key, offline**: together they are what reissues the CA.
+Plain `admin init` with no flag and no terminal chooses the same (private-ca for localhost);
+on a terminal it asks which clients connect, and answer 1 is this choice. Either way the
+server refuses its first start (exit 78, naming the missing setting) until it has the
+passphrase and `server.certificates.private_ca.root_key_export_path`, or
+`root_key: discard`. To serve other hosts, add `--name <dns-or-ip>` (repeatable); see
+[Self-hosting: TLS](SELF_HOSTING.md#7-tls) for the other sources.
 
 ## 3. Start the server
 
@@ -86,17 +103,23 @@ In a second terminal, in the same directory:
 ```bash
 export KEYORIX_MASTER_PASSWORD_FILE=$PWD/secrets/master_password
 export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
+export KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE=$PWD/secrets/ca_root_key_passphrase
 ./keyorix-server
 ```
 
-Leave it running. The server listens on `https://localhost:8080`.
+Leave it running. The server listens on `https://localhost:8080`. At the first start it
+prints `Keyorix private CA created` with the CA fingerprint (`SHA256:...`) and where it wrote
+the root key.
 
 ## 4. Create the admin and log in
 
-Back in the first terminal. The CLI has to trust the certificate `admin init` generated:
+Back in the first terminal. The CLI has to trust the server's private CA. Write its
+certificate out and compare its fingerprint with the one the server printed:
 
 ```bash
-export KEYORIX_CA_FILE=$PWD/certs/server.crt
+./keyorix-server admin tls status --ca-pem > ca.pem
+openssl x509 -in ca.pem -noout -fingerprint -sha256
+export KEYORIX_CA_FILE=$PWD/ca.pem     # on v0.97.0: export KEYORIX_CA_FILE=$PWD/certs/server.crt
 export KEYORIX_ADMIN_PASSWORD_FILE=$PWD/secrets/admin_password
 export KEYORIX_PASSWORD_FILE=$PWD/secrets/admin_password
 ./keyorix system init --server https://localhost:8080 --admin-username admin --admin-email admin@keyorix.local

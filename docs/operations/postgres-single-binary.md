@@ -78,8 +78,12 @@ flag, use step 1 as written. Check which you have with `./bin/keyorix-server adm
 
 ```bash
 # 1. Write the config and TLS files WITHOUT a SQLite file (builds newer than v0.96.3).
-./bin/keyorix-server admin init --storage-type postgres --config ./keyorix.yaml
+./bin/keyorix-server admin init --storage-type postgres --certificates self-signed --config ./keyorix.yaml
 ```
+
+(`--certificates self-signed` writes the `certs/server.crt` pair this page uses; a plain
+`admin init` writes the private-ca default instead, with no certificate file. On a binary
+that predates `--certificates`, leave the flag out: it was the only behaviour.)
 
 This prints `Config written with storage.type: postgres and no SQLite file` and stops.
 Now edit `keyorix.yaml` (the `dsn:` line above) and create `secrets/db_password`.

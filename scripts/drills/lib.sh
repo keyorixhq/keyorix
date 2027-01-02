@@ -173,7 +173,13 @@ inst_new() {
     mkdir -p "$d/home"
     (
         cd "$d"
-        "$DRILL_SERVER_BIN" admin init --config ./keyorix.yaml >"$d/init.log" 2>&1 || { cat "$d/init.log" >&2; exit 1; }
+        # The drills trust certs/server.crt, so they ask for the self-signed certificate.
+        # A release before TLS-DEFAULT-FLIP-1 (upgrade.sh's old binary) refuses the flag
+        # or the value before it writes anything, and writes that certificate without it.
+        "$DRILL_SERVER_BIN" admin init --certificates self-signed --config ./keyorix.yaml >"$d/init.log" 2>&1 \
+            || { grep -qE 'unknown flag: --certificates|--certificates must be one of' "$d/init.log" \
+                && "$DRILL_SERVER_BIN" admin init --config ./keyorix.yaml >"$d/init.log" 2>&1; } \
+            || { cat "$d/init.log" >&2; exit 1; }
         sed -i.bak -E "s/port: \"8080\"/port: \"$port\"/" keyorix.yaml
         rm -f keyorix.yaml.bak
     ) || fail "admin init failed for $name"

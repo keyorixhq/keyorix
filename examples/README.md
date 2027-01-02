@@ -108,7 +108,7 @@ examples/
 ## Real-World Usage Patterns
 
 ### Development Workflow
-1. **Initialize**: `keyorix-server admin init` on the host, then `keyorix system init` against the running server
+1. **Initialize**: `keyorix-server admin init --certificates self-signed` on the host (a plain `admin init` writes the private-ca default and no `certs/server.crt`), then `keyorix system init` against the running server
 2. **Validate**: `keyorix-server admin validate`
 3. **Use**: Start storing and retrieving secrets
 

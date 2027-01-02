@@ -259,7 +259,7 @@ if want startup; then
   INSTALL="$TMP/install"; mkdir -p "$INSTALL"
   MASTER="metrics-master-passphrase-$$-0123456789"
   run_admin() { (cd "$INSTALL" && env -i PATH="$PATH" HOME="$INSTALL" KEYORIX_MASTER_PASSWORD="$MASTER" "$BIN/server_native" admin "$@") > "$INSTALL/admin.log" 2>&1 || { echo "complexity.sh: 'admin $*' failed:" >&2; tail -n 15 "$INSTALL/admin.log" >&2; exit 1; }; }
-  run_admin init
+  run_admin init --certificates self-signed # the measured baseline: no CA passphrase or export step
   run_admin encryption init
   run_admin migrate
   PORT=$(( 20000 + (RANDOM % 30000) ))
