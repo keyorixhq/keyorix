@@ -471,7 +471,7 @@ func buildReport(ss []*series, warmup time.Duration, projRate float64) string {
 		if runs > 0 {
 			mean = (last(dur) - first(dur)) / runs
 		}
-		p("- %s: %d checkpoints written, %d full re-walk cycles completed, scheduler runs %.0f (errors %.0f), mean run %.3f s", s.name, ck, rw, runs, last(errC)-first(errC), mean)
+		p("- %s: %d checkpoints written, %d full re-walk cycles completed, scheduler runs %.0f (errors %.0f), mean run %.3f s, longest %.3f s", s.name, ck, rw, runs, last(errC)-first(errC), mean, longestRun(okC, errC, dur))
 		for _, e := range s.events {
 			if e.kind == "checkpoint" || e.kind == "rewalk_complete" {
 				p("  - %s %s %s", unixUTC(float64(e.ts)), e.kind, e.text)
@@ -595,6 +595,29 @@ func last(v []float64) float64 {
 		}
 	}
 	return math.NaN()
+}
+
+// longestRun is the longest mean run between two samples in which the scheduler
+// ran. The collector samples once a minute and the checkpoint interval is far
+// longer, so a step holds one run and this is that run's time.
+func longestRun(ok, errs, dur []float64) float64 {
+	longest := math.NaN()
+	prev := -1
+	for i := range dur {
+		if math.IsNaN(ok[i]) || math.IsNaN(errs[i]) || math.IsNaN(dur[i]) {
+			continue
+		}
+		if prev >= 0 {
+			if n := ok[i] + errs[i] - ok[prev] - errs[prev]; n > 0 {
+				d := (dur[i] - dur[prev]) / n
+				if math.IsNaN(longest) || d > longest {
+					longest = d
+				}
+			}
+		}
+		prev = i
+	}
+	return longest
 }
 
 func unixUTC(t float64) string { return time.Unix(int64(t), 0).UTC().Format("2006-01-02 15:04Z") }

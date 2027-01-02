@@ -139,6 +139,20 @@ func TestPlotSVG_WellFormed(t *testing.T) {
 // and every connection it dials.
 // A fixed four lanes dropped a quarter of the writes at a heavy rate whose
 // writes took about 250 ms: each lane must carry at most one write a second.
+func TestLongestRunFindsTheSlowTick(t *testing.T) {
+	nan := math.NaN()
+	// Three runs of 1 s, 4 s and 1 s, a gap, and one failed run of 2 s.
+	ok := []float64{5, 6, 6, 7, nan, 8, 8}
+	errs := []float64{0, 0, 0, 0, nan, 0, 1}
+	dur := []float64{10, 11, 11, 15, nan, 16, 18}
+	if got := longestRun(ok, errs, dur); got != 4 {
+		t.Fatalf("longestRun = %v, want 4", got)
+	}
+	if got := longestRun([]float64{3, 3}, []float64{0, 0}, []float64{1, 1}); !math.IsNaN(got) {
+		t.Fatalf("no run: longestRun = %v, want NaN", got)
+	}
+}
+
 func TestLaneCountKeepsUpWithWrites(t *testing.T) {
 	w, total := 0, 0
 	for _, k := range mix {
