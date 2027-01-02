@@ -112,6 +112,45 @@ describe('projectMembershipsApi.list', () => {
         ]);
     });
 
+    it('reads membership_state and user_email (MEMBERSHIP-API-FIELDS-1) next to the PascalCase keys', async () => {
+        mocked.get.mockResolvedValue({
+            data: {
+                data: {
+                    memberships: [
+                        {
+                            ID: 5,
+                            ProjectID: 3,
+                            UserID: 42,
+                            Role: 'project_developer',
+                            State: 'invited',
+                            membership_state: 'identity_verified',
+                            user_email: 'alice@demo.test',
+                        },
+                    ],
+                },
+            },
+        });
+
+        const result = await projectMembershipsApi.list(3);
+
+        expect(result[0]).toMatchObject({ state: 'identity_verified', userEmail: 'alice@demo.test' });
+    });
+
+    it('leaves userEmail undefined and keeps State when an older server omits the new fields', async () => {
+        mocked.get.mockResolvedValue({
+            data: {
+                data: {
+                    memberships: [{ ID: 5, ProjectID: 3, UserID: 42, Role: 'project_viewer', State: 'provisioned' }],
+                },
+            },
+        });
+
+        const result = await projectMembershipsApi.list(3);
+
+        expect(result[0].state).toBe('provisioned');
+        expect(result[0].userEmail).toBeUndefined();
+    });
+
     it('returns [] when no memberships key is present anywhere in the payload', async () => {
         mocked.get.mockResolvedValue({ data: { data: {} } });
         await expect(projectMembershipsApi.list(1)).resolves.toEqual([]);

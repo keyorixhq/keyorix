@@ -76,6 +76,7 @@ func AllModels() []any {
 		&models.RolePermission{},
 		&models.RotationPolicy{},
 		&models.SchedulerLockLease{},
+		&models.ServerReplica{},
 		&models.SecretAccessLog{},
 		&models.SecretAccessSchedule{},
 		&models.SecretACL{},

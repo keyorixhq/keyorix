@@ -165,6 +165,59 @@ func TestProjectMembershipList_JSON(t *testing.T) {
 	}
 }
 
+// A server with MEMBERSHIP-API-FIELDS-1 sends membership_state and (with users.read)
+// user_email next to the bare Go keys; the email is shown, a missing one is a "-".
+func TestProjectMembershipList_ShowsEmailAndReadsMembershipState(t *testing.T) {
+	f := newMembershipFake(t)
+	f.rows = []map[string]any{
+		{"ID": 7, "ProjectID": 1, "UserID": 12, "Role": "developer", "State": "invited", "membership_state": "invited", "user_email": "bob@example.com"},
+		{"ID": 8, "ProjectID": 1, "UserID": 13, "Role": "viewer", "State": "invited", "membership_state": "provisioned"},
+	}
+	out := captureStdout(t, func() {
+		if err := runProjectMembershipList(projectMembershipListCmd, []string{"test-project"}); err != nil {
+			t.Fatalf("list: %v", err)
+		}
+	})
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 || !containsAll(lines[0], "EMAIL") {
+		t.Fatalf("want a header with EMAIL and two rows:\n%s", out)
+	}
+	if got := strings.Fields(lines[1]); len(got) != 5 || got[2] != "bob@example.com" || got[3] != "invited" {
+		t.Fatalf("row 7 must show the email: %q", lines[1])
+	}
+	// No user_email (no users.read, deleted user, older server): a dash, never an empty cell;
+	// the state comes from membership_state.
+	if got := strings.Fields(lines[2]); len(got) != 5 || got[1] != "13" || got[2] != "-" || got[3] != "provisioned" {
+		t.Fatalf("row 8 must show - and membership_state: %q", lines[2])
+	}
+
+	projectMembershipListState = "provisioned"
+	out = captureStdout(t, func() {
+		if err := runProjectMembershipList(projectMembershipListCmd, []string{"test-project"}); err != nil {
+			t.Fatalf("list --state: %v", err)
+		}
+	})
+	if !strings.Contains(out, "provisioned") || strings.Contains(out, "bob@example.com") {
+		t.Fatalf("--state filters on membership_state:\n%s", out)
+	}
+}
+
+func TestProjectMembershipList_JSONCarriesNewFields(t *testing.T) {
+	f := newMembershipFake(t)
+	f.rows = []map[string]any{
+		{"ID": 7, "ProjectID": 1, "UserID": 12, "Role": "developer", "State": "invited", "membership_state": "invited", "user_email": "bob@example.com"},
+	}
+	projectMembershipListFormat = outputJSON
+	out := captureStdout(t, func() {
+		if err := runProjectMembershipList(projectMembershipListCmd, []string{"test-project"}); err != nil {
+			t.Fatalf("list: %v", err)
+		}
+	})
+	if !containsAll(out, `"user_email": "bob@example.com"`, `"membership_state": "invited"`) {
+		t.Fatalf("json must carry the server's new fields:\n%s", out)
+	}
+}
+
 func TestProjectMembershipList_EmptyAndBadState(t *testing.T) {
 	newMembershipFake(t)
 	projectMembershipListState = "bogus"

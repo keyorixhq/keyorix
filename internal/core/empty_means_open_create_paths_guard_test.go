@@ -125,7 +125,7 @@ var notEmptyMeansOpen = map[string]string{
 	"Project": whyObject, "Environment": whyObject, "Tag": whyObject, "SecretTag": whyObject, "SecretDependency": whyObject,
 	"DynamicSecretConfig": whyObject, "MachineIdentity": whyObject, "SecretTemplate": whyObject,
 	"RotationPolicy": whyObject, "AnomalyConfigRecord": whyObject, "RejectionReasonTemplate": whyObject,
-	"SystemMetadata": whyObject, "SchedulerLockLease": whyObject, "ConnectorProjectBinding": whyObject + " (pinned at boot)",
+	"SystemMetadata": whyObject, "SchedulerLockLease": whyObject, "ServerReplica": whyRecord, "ConnectorProjectBinding": whyObject + " (pinned at boot)",
 	"AccessReviewCampaign": whyObject, "AccessReviewItem": whyObject, "SecretVersionComment": whyObject,
 	"UserRole": whyAdditive, "UserGroup": whyAdditive, "GroupRole": whyAdditive, "RolePermission": whyAdditive,
 	"Permission": whyAdditive, "ShareRecord": whyAdditive, "SecretACL": whyAdditive + " (ACLs add to project RBAC, secret_acl.go)",

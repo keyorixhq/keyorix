@@ -63,6 +63,28 @@ type projectMembership struct {
 	InvitedAt   *time.Time `json:"InvitedAt,omitempty"`
 	ActivatedAt *time.Time `json:"ActivatedAt,omitempty"`
 	RevokedAt   *time.Time `json:"RevokedAt,omitempty"`
+	// MembershipState repeats State and UserEmail is the member's email; both are
+	// additive snake_case fields (MEMBERSHIP-API-FIELDS-1). UserEmail is omitted by the
+	// server without users.read at the project's scope and for a user with no live
+	// account; an older server sends neither.
+	MembershipState string `json:"membership_state,omitempty"`
+	UserEmail       string `json:"user_email,omitempty"`
+}
+
+// UnmarshalJSON reads membership_state into State when the server sends it, so every
+// reader of State (filter, table, advance) works from the field the server names for it
+// and still works against a server that sends only State.
+func (m *projectMembership) UnmarshalJSON(b []byte) error {
+	type plain projectMembership
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	if p.MembershipState != "" {
+		p.State = p.MembershipState
+	}
+	*m = projectMembership(p)
+	return nil
 }
 
 var projectMembershipCmd = &cobra.Command{
@@ -159,9 +181,15 @@ func printProjectMemberships(project string, ms []projectMembership) {
 		fmt.Printf("No memberships found in project %q.\n", cliout.SanitizeForTerminal(project))
 		return
 	}
-	fmt.Printf("%-6s %-8s %-18s %s\n", "ID", "USER", "STATE", "ROLE")
+	fmt.Printf("%-6s %-8s %-30s %-18s %s\n", "ID", "USER", "EMAIL", "STATE", "ROLE")
 	for _, m := range ms {
-		fmt.Printf("%-6d %-8d %-18s %s\n", m.ID, m.UserID, cliout.SanitizeForTerminal(m.State), cliout.SanitizeForTerminal(m.Role))
+		// No email (older server, no users.read, deleted user) is a dash: the USER id
+		// column still names the member, and an empty cell would shift the columns.
+		email := "-"
+		if m.UserEmail != "" {
+			email = cliout.SanitizeForTerminal(m.UserEmail)
+		}
+		fmt.Printf("%-6d %-8d %-30s %-18s %s\n", m.ID, m.UserID, email, cliout.SanitizeForTerminal(m.State), cliout.SanitizeForTerminal(m.Role))
 	}
 }
 

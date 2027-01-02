@@ -39,7 +39,10 @@ const daysSince = (iso?: string): number | null => {
     return Math.floor((Date.now() - t) / (24 * 60 * 60 * 1000));
 };
 
-const userLabel = (u?: User): string => (u ? u.displayName || u.username || u.email || `user ${u.id}` : 'Unknown user');
+// Never an empty label: the users list may lack this member (no users.read, deleted user),
+// then the membership's own user_email, then the id.
+const userLabel = (m: ProjectMembership, u?: User): string =>
+    u?.displayName || u?.username || u?.email || m.userEmail || `user ${m.userId}`;
 
 /**
  * ADR-022: memberships stuck mid-onboarding (invited / identity_verified /
@@ -111,6 +114,9 @@ export const PendingOnboardingSection: React.FC<PendingOnboardingSectionProps> =
                         const days = daysSince(m.invitedAt);
                         const daySuffix = days === 1 ? '' : 's';
                         const daysLabel = days != null ? ` · invited ${days} day${daySuffix} ago` : '';
+                        const label = userLabel(m, user);
+                        const email = user?.email || m.userEmail;
+                        const showEmail = !!email && email !== label;
                         return (
                             <li key={m.id} className="flex items-center gap-3 px-4 py-3">
                                 <div
@@ -127,10 +133,11 @@ export const PendingOnboardingSection: React.FC<PendingOnboardingSectionProps> =
                                         className="text-sm font-medium truncate"
                                         style={{ color: 'var(--text-primary)' }}
                                     >
-                                        {userLabel(user)}
+                                        {label}
                                     </p>
                                     <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-                                        {STATE_LABEL[m.state] ?? m.state}
+                                        {showEmail && <span>{email} · </span>}
+                                        <span>{STATE_LABEL[m.state] ?? m.state}</span>
                                         {daysLabel}
                                     </p>
                                 </div>

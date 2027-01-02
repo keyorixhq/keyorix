@@ -224,7 +224,7 @@ func runInviteList(cmd *cobra.Command, args []string) error {
 		cutoff := time.Now().Add(-time.Duration(inviteListStaleDays) * 24 * time.Hour)
 		filtered := invitations[:0]
 		for _, inv := range invitations {
-			if inv.State != nil && *inv.State == apiclient.ProjectInvitationStatePending && inv.CreatedAt != nil && inv.CreatedAt.Before(cutoff) {
+			if inviteState(inv) == string(apiclient.ProjectInvitationStatePending) && inv.CreatedAt != nil && inv.CreatedAt.Before(cutoff) {
 				filtered = append(filtered, inv)
 			}
 		}
@@ -232,23 +232,87 @@ func runInviteList(cmd *cobra.Command, args []string) error {
 	}
 	return emitList(inviteListFormat, invitations, func() error {
 		printInvitations(invitations)
-		printAcceptedInviteHint(invitations, projectName)
+		printAcceptedInviteHint(context.Background(), client, projectID, invitations, projectName)
 		return nil
 	})
 }
 
-// printAcceptedInviteHint points at the membership commands when the listing holds an
-// accepted invitation. The invitation row does not carry the membership state, so this
-// cannot say whose membership is still "invited"; it names where to look instead, and
-// only in the table layout (json/yaml stay data only).
-func printAcceptedInviteHint(invitations []apiclient.ProjectInvitation, project string) {
+// inviteState is the invitation's membership_state, or State from a server that does not
+// send it; both carry the same value (pending|accepted|revoked|expired).
+func inviteState(inv apiclient.ProjectInvitation) string {
+	if inv.MembershipState != nil {
+		return string(*inv.MembershipState)
+	}
+	return derefInviteState(inv.State)
+}
+
+// inviteEmail is the invitation's invitee_email, or Email from a server that does not send it.
+func inviteEmail(inv apiclient.ProjectInvitation) string {
+	if e := derefStr(inv.InviteeEmail); e != "" {
+		return e
+	}
+	return derefStr(inv.Email)
+}
+
+// printAcceptedInviteHint tells the admin which accepted invitees still hold no project
+// role. An invitation row carries only the invitation's state, never the membership's, so
+// the exact answer comes from the memberships list: an accepted invitee is matched to a
+// membership by email (user_email, which the server sends only with users.read) and named
+// with the one command that advances it. Without a match (no users.read, the list refused,
+// an older server) it falls back to pointing at the membership list. Table layout only
+// (json/yaml stay data only).
+func printAcceptedInviteHint(ctx context.Context, client *apiclient.ClientWithResponses, projectID int, invitations []apiclient.ProjectInvitation, project string) {
+	var accepted []string
 	for _, inv := range invitations {
-		if inv.State != nil && *inv.State == apiclient.ProjectInvitationStateAccepted {
-			fmt.Printf("\nWith membership.validation_mode: allowlist an accepted invitee holds no project role until a project admin activates the membership:\n"+
-				"  keyorix project membership list %s --state invited\n", strconv.Quote(project))
-			return
+		if inviteState(inv) == string(apiclient.ProjectInvitationStateAccepted) {
+			accepted = append(accepted, inviteEmail(inv))
 		}
 	}
+	if len(accepted) == 0 {
+		return
+	}
+	memberships, err := fetchProjectMemberships(ctx, client, projectID, false)
+	if err != nil {
+		printGenericInviteHint(project)
+		return
+	}
+	byEmail := make(map[string]projectMembership, len(memberships))
+	for _, m := range memberships {
+		if m.UserEmail != "" {
+			byEmail[strings.ToLower(m.UserEmail)] = m
+		}
+	}
+	type pendingInvitee struct {
+		email, action string
+		m             projectMembership
+	}
+	var onboarding []pendingInvitee
+	unmatched := false
+	for _, email := range accepted {
+		m, ok := byEmail[strings.ToLower(email)]
+		if !ok {
+			unmatched = true
+			continue
+		}
+		if action, ok := membershipActionForState[m.State]; ok {
+			onboarding = append(onboarding, pendingInvitee{email: email, action: action, m: m})
+		}
+	}
+	if len(onboarding) > 0 {
+		fmt.Printf("\nAccepted invitees that still hold no project role (their membership is not active yet):\n")
+		for _, p := range onboarding {
+			fmt.Printf("  %s  membership %d (%s): keyorix project membership advance %s %d --to %s\n",
+				cliout.SanitizeForTerminal(p.email), p.m.ID, cliout.SanitizeForTerminal(p.m.State), strconv.Quote(project), p.m.ID, cliout.SanitizeForTerminal(p.action))
+		}
+	}
+	if unmatched {
+		printGenericInviteHint(project)
+	}
+}
+
+func printGenericInviteHint(project string) {
+	fmt.Printf("\nWith membership.validation_mode: allowlist an accepted invitee holds no project role until a project admin activates the membership:\n"+
+		"  keyorix project membership list %s --state invited\n", strconv.Quote(project))
 }
 
 // printInvitations renders the invitation table, matching the old CLI's format exactly.
@@ -260,7 +324,7 @@ func printInvitations(invitations []apiclient.ProjectInvitation) {
 	fmt.Printf("%-6s %-30s %-16s %-10s %s\n", "ID", "EMAIL", "ROLE", "STATE", "EXPIRES")
 	for _, inv := range invitations {
 		fmt.Printf("%-6d %-30s %-16s %-10s %s\n",
-			derefInt(inv.ID), cliout.SanitizeForTerminal(derefStr(inv.Email)), cliout.SanitizeForTerminal(derefStr(inv.Role)), cliout.SanitizeForTerminal(derefInviteState(inv.State)), fmtInviteTime(inv.ExpiresAt))
+			derefInt(inv.ID), cliout.SanitizeForTerminal(inviteEmail(inv)), cliout.SanitizeForTerminal(derefStr(inv.Role)), cliout.SanitizeForTerminal(inviteState(inv)), fmtInviteTime(inv.ExpiresAt))
 	}
 }
 

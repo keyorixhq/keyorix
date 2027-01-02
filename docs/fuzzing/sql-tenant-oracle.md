@@ -113,6 +113,7 @@ the column is the platform-scope sentinel (ADR-103 section 1b) and is never a ro
 | `rate_limits` | global | C: platform or operational record |
 | `recovery_key_records` | global | C: platform or operational record |
 | `scheduler_lock_leases` | global | C: platform or operational record |
+| `server_replicas` | global | C: platform or operational record |
 | `settings` | global | C: platform or operational record |
 | `stats_snapshots` | global | C: platform or operational record |
 | `system_metadata` | global | C: platform or operational record |

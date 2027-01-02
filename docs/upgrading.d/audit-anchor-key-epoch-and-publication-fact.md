@@ -54,4 +54,10 @@ Nothing changes for an install that never turned anchor publication on.
   floor (16 on this release, `docs/operator/upgrade-rollback.md`) stops a v0.97.0 replica from
   restarting, so the window exists only for an older replica that is still running. What a v0.97.0
   replica's purge does to a database whose trigger body was replaced has not been run: pending e2e VM.
-  There is no automatic check yet that refuses a purge while an older replica is registered.
+  The server now refuses the purge itself while another replica that sent a heartbeat within the last
+  minute runs an older build: HTTP 409 `ConflictError`, nothing deleted, no anchor written, message
+  `an older replica is running: audit log purge refused: <replica id> (build <version>, schema epoch
+  <n>, last seen <time>) older than this replica (build <version>, schema epoch <n>); stop or upgrade
+  it, then retry once it has been silent for 1m0s`. It sees only replicas that run the replica
+  registry; the one upgrade boundary where that fails to protect you is in the "Replica registry"
+  note (`docs/upgrading.d/replica-registry.md`): stop the older replicas yourself first.
