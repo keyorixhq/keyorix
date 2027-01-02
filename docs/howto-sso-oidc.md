@@ -218,11 +218,18 @@ Run against a provider with `group_sync: true`, `groups_claim: groups`,
   account deactivated it (`scim.user_updated`, "SCIM deactivated user ... (sso provider
   mock, scim_offboarding)"), and the user's next SSO sign-in was refused with the generic
   `an internal error occurred` text (server log: `account suspended`). The same request
-  for an account of a provider without `scim_offboarding` answered `404`.
+  for an account of a provider without `scim_offboarding` answered `404`. That account
+  had signed in through this IdP before. An account that never did (no SSO identity
+  bound yet) and is deactivated or suspended is not bound by its email at all: the
+  sign-in is refused with `no Keyorix account matches this SSO identity`, the same text
+  as an unknown address, and audited as `auth.sso_login_refused` (reason
+  `account_not_active`). This case is covered by the core tests with a mock IdP; the
+  server walk above did not run it.
 
-Not run: a real SCIM client (Entra ID or Okta provisioning), SCIM `DELETE`, and the
-revocation of step-up grants and personal access tokens on deactivation, which
-[CONFIGURATION.md](CONFIGURATION.md) describes and this walk did not exercise.
+Not run here: a real SCIM client (Entra ID or Okta provisioning). SCIM `PUT` and `DELETE`,
+re-activation, and what happens to every credential the user held (sessions, PAT, step-up
+grant, shares, an open audit stream, machine tokens) are in
+[the SCIM offboarding walk](howto-scim-offboarding-walk.md).
 
 ## Troubleshooting
 
@@ -231,11 +238,11 @@ Every message below was produced by a real run. "Fragment" means the text after
 
 | What the user sees (fragment) | What happened | Where to look / what to do |
 |---|---|---|
-| `no Keyorix account matches this SSO identity` | Unknown user with `auto_provision: false`; or email not verified / absent; or the account is bound to another IdP subject | Audit log (`auth.sso_bound_elsewhere_refused`, `auth.sso_link_admin_refused`); server log `SECURITY:` line. Fix the IdP's `email_verified`, create the user, turn on `auto_provision`, or unlink. |
+| `no Keyorix account matches this SSO identity` | Unknown user with `auto_provision: false`; or email not verified / absent; or the account is bound to another IdP subject; or the matching account was never bound to an SSO identity and may not sign in (suspended, deactivated by SCIM or an administrator); the identity is not bound to it | Audit log (`auth.sso_bound_elsewhere_refused`, `auth.sso_link_admin_refused`, `auth.sso_login_refused` with reason `account_not_active`); server log `SECURITY:` line. Fix the IdP's `email_verified`, create the user, turn on `auto_provision`, reactivate the account, or unlink. |
 | `This sign-in was not started in this browser. Start it again from the login page.` | Callback opened in a browser that did not start the flow (different browser, cookies blocked, binding cookie expired after 10 minutes, e.g. link opened from a mail client's built-in browser) | Start again from `/auth/sso/<name>/login` in the same browser. The pending attempt is not consumed, so the original browser can still finish. |
 | `invalid or expired login state` | The callback URL was used twice (back button, reload), or took longer than the state lifetime | Start again from the login page. |
 | `missing code or state` | The callback was called without `code` or `state` | The IdP's redirect is wrong; check the redirect URL registered at the IdP. |
-| `an internal error occurred; please try again or contact support if the problem persists` | A token-side failure the server does not show the user. Seen for: ID-token `nonce` mismatch, audience not equal to `client_id`, code already used or invalid (`invalid_grant`), wrong or missing client secret (`invalid_client`), and an account that is suspended or was deactivated by SCIM (log: `account suspended`) | **Read the server log.** It names the provider and the failed check, for example `Error completing SSO login via provider "corp": id_token nonce mismatch` or `authorization-code exchange failed`. Then: wrong secret, check `KEYORIX_SSO_<NAME>_CLIENT_SECRET` is set in the server's environment and restart; audience, check `client_id`; exchange failed, check the secret and that the redirect URL at the IdP matches exactly. |
+| `an internal error occurred; please try again or contact support if the problem persists` | A token-side failure the server does not show the user. Seen for: ID-token `nonce` mismatch, audience not equal to `client_id`, code already used or invalid (`invalid_grant`), wrong or missing client secret (`invalid_client`), and an account that had already signed in through this IdP and was then suspended or deactivated by SCIM (log: `account suspended`) | **Read the server log.** It names the provider and the failed check, for example `Error completing SSO login via provider "corp": id_token nonce mismatch` or `authorization-code exchange failed`. Then: wrong secret, check `KEYORIX_SSO_<NAME>_CLIENT_SECRET` is set in the server's environment and restart; audience, check `client_id`; exchange failed, check the secret and that the redirect URL at the IdP matches exactly. |
 | `SSO login failed` | The IdP itself returned an `error` the server does not echo | The IdP's own log. |
 | Login URL answers `400 {"message":"unknown SSO provider"}` | Provider name not in `/auth/sso/providers` (skipped at start, or typo in the URL) | `keyorix-server admin validate` and the table in section 2. |
 | Server exits 78 at start | Config refused, for example an unknown key | The error names the key and line. |

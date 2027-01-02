@@ -167,41 +167,41 @@ check "no 'cmd | grep -q' under scripts/drills" "$rc"
 # --- 3b. no script redefines totp_fresh --------------------------------------------------------
 # lib.sh's is per account. A script that sources lib.sh and defines its own copy silently shadows it
 # (sqlite-to-pg-check.sh did, with a comment that claimed lib.sh kept one code for the whole run).
-# totp_shadow_files <file...>: the files that DEFINE totp_fresh, in any shell function form
-# (`totp_fresh() {`, `totp_fresh () {`, `function totp_fresh {`, `function totp_fresh() {`, each
-# possibly indented), except lib.sh's own. A bare call (`totp_fresh "$secret"`) is not a definition.
-totp_shadow_files() {
-    grep -lE '^[[:space:]]*(function[[:space:]]+totp_fresh([[:space:]]|\(|\{|$)|totp_fresh[[:space:]]*\(\))' "$@" 2>/dev/null | grep -v '/lib\.sh$' || true
+# Every way bash lets you define it: `totp_fresh() {`, `totp_fresh () {`, `function totp_fresh {`,
+# `function totp_fresh() {`, each optionally indented. A call (`totp_fresh "$s"`) is not a definition.
+# totp_shadows <files...>: the files other than lib.sh that define it.
+totp_shadows() {
+    grep -lE '^[[:space:]]*(function[[:space:]]+totp_fresh([[:space:]]|\(|$)|totp_fresh[[:space:]]*\(\))' "$@" 2>/dev/null | grep -v '/lib\.sh$' || true
 }
 rc=0
-shadow="$(totp_shadow_files "$HERE"/*.sh "$HERE"/../migrate/*.sh "$HERE"/../pg-migration-proof/*.sh)"
+shadow="$(totp_shadows "$HERE"/*.sh "$HERE"/../migrate/*.sh "$HERE"/../pg-migration-proof/*.sh)"
 [ -z "$shadow" ] || { echo "redefines totp_fresh: $shadow"; rc=1; }
 check "no script under drills/migrate/pg-migration-proof shadows lib.sh's totp_fresh" "$rc"
 
-# The scan must see every definition form (a miss was silent), must keep lib.sh's own definition
-# out, and must not take a call for a definition.
+# the detector itself: each definition form is found, a call is not, and lib.sh's own (current-form)
+# definition stays excluded
 mkdir -p "$WORK/shadow"
 printf 'totp_fresh() {\n  :\n}\n' >"$WORK/shadow/plain.sh"
-printf 'function totp_fresh {\n  :\n}\n' >"$WORK/shadow/func-kw.sh"
-printf 'function totp_fresh() {\n  :\n}\n' >"$WORK/shadow/func-kw-parens.sh"
-printf 'totp_fresh () {\n  :\n}\n' >"$WORK/shadow/space-parens.sh"
-printf 'main() {\n    totp_fresh() {\n      :\n    }\n}\n' >"$WORK/shadow/indented.sh"
-printf '\tfunction   totp_fresh\t{\n\t:\n}\n' >"$WORK/shadow/tab-func.sh"
-printf 'totp_fresh() {\n  :\n}\n' >"$WORK/shadow/lib.sh"
+printf 'totp_fresh () {\n  :\n}\n' >"$WORK/shadow/space.sh"
+printf 'function totp_fresh {\n  :\n}\n' >"$WORK/shadow/function.sh"
+printf 'function totp_fresh() {\n  :\n}\n' >"$WORK/shadow/function-paren.sh"
+printf 'f() {\n    totp_fresh() {\n      :\n    }\n}\n' >"$WORK/shadow/indented.sh"
+printf '\tfunction  totp_fresh  {\n\t:\n}\n' >"$WORK/shadow/indented-function.sh"
 # shellcheck disable=SC2016 # fixture text, not an expansion
-printf 'code="$(totp_fresh "$secret")"\n  totp_fresh "$secret"\n# totp_fresh() is in lib.sh\n' >"$WORK/shadow/calls-only.sh"
-seen="$(totp_shadow_files "$WORK"/shadow/*.sh)"
-for f in plain func-kw func-kw-parens space-parens indented tab-func; do
+printf 'x="$(totp_fresh "$s")"\n    totp_fresh "$s"\n' >"$WORK/shadow/call-only.sh"
+cp "$HERE/lib.sh" "$WORK/shadow/lib.sh"
+for f in plain space function function-paren indented indented-function; do
     rc=0
-    case "$seen" in *"/shadow/$f.sh"*) ;; *) rc=1 ;; esac
-    check "totp_fresh shadow scan detects the '$f' definition form" "$rc"
+    [ "$(totp_shadows "$WORK/shadow/$f.sh")" = "$WORK/shadow/$f.sh" ] || { echo "not detected: $f.sh"; rc=1; }
+    check "shadow detector finds the '$f' definition form" "$rc"
 done
 rc=0
-case "$seen" in *"/shadow/lib.sh"*) rc=1 ;; esac
-check "totp_fresh shadow scan keeps lib.sh's own definition out" "$rc"
+[ -z "$(totp_shadows "$WORK/shadow/call-only.sh")" ] || { echo "a call was reported as a definition"; rc=1; }
+check "shadow detector ignores a call of totp_fresh" "$rc"
 rc=0
-case "$seen" in *"/shadow/calls-only.sh"*) rc=1 ;; esac
-check "totp_fresh shadow scan does not take a call or a comment for a definition" "$rc"
+grep -qE '^totp_fresh\(\) \{' "$WORK/shadow/lib.sh" || { echo "lib.sh no longer defines totp_fresh in the form 'totp_fresh() {'"; rc=1; }
+[ -z "$(totp_shadows "$WORK/shadow/lib.sh")" ] || { echo "lib.sh's own definition was reported"; rc=1; }
+check "shadow detector excludes lib.sh's own definition" "$rc"
 
 # --- 6. release-qa/scenario_version_skip_postgres.sh keeps working on the v0.96+ init template ---
 # It talks plain HTTP to a server started from `admin init`'s config, which since v0.96.0 has TLS,

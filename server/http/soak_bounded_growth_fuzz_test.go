@@ -115,7 +115,7 @@ func runFuzzSeq(t *testing.T, w *soakWorld, data []byte, cfg soakConfig, baseG i
 	// Keep the cumulative chain-walk cheap: trim to genesis past the ceiling. This
 	// also exercises VerifyAuditChain's fresh-genesis path on the next iteration.
 	if w.countRows("audit_events") > fuzzTrimCeiling {
-		w.fuzzTrim()
+		w.fuzzTrim(t)
 	}
 }
 
@@ -123,13 +123,22 @@ func runFuzzSeq(t *testing.T, w *soakWorld, data []byte, cfg soakConfig, baseG i
 // in FK-safe order, resetting the world to a clean genesis without a full rebuild.
 // users/projects/environments and the admin session are kept so the world stays
 // usable; the probe secret is not used by the fuzzer.
-func (w *soakWorld) fuzzTrim() {
+//
+// A trim that fails half way would leave the audit chain and the live set out of
+// step with each other, and every later iteration would report that as a broken
+// chain; it ends the run as invalid instead.
+func (w *soakWorld) fuzzTrim(t fuzzFataler) {
+	t.Helper()
 	for _, tbl := range []string{"audit_events", "secret_versions", "secret_nodes", "sessions"} {
-		w.db.Exec("DELETE FROM " + tbl) // tbl is a hardcoded literal, never external input
+		if err := w.db.Exec("DELETE FROM " + tbl).Error; err != nil { // tbl is a hardcoded literal, never external input
+			t.Fatalf("INVALID RUN: reset: trimming %s: %v", tbl, err)
+		}
 	}
 	w.fuzzLive = nil
 	// Re-login the admin: its session row was just deleted.
-	if sess, _, err := w.c.Login(context.Background(), &core.LoginRequest{Username: "soakadmin", Password: "SoakPassword123!"}); err == nil && sess != nil {
-		w.adminTok = sess.SessionToken
+	sess, _, err := w.c.Login(context.Background(), &core.LoginRequest{Username: "soakadmin", Password: "SoakPassword123!"})
+	if err != nil || sess == nil {
+		t.Fatalf("INVALID RUN: reset: admin re-login after the trim: %v", err)
 	}
+	w.adminTok = sess.SessionToken
 }
