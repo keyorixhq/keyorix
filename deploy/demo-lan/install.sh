@@ -78,7 +78,12 @@ detect_ip() {
 # port_busy PORT: something already listens on it.
 port_busy() {
   if command -v ss >/dev/null 2>&1; then
-    ss -ltn "sport = :$1" 2>/dev/null | tail -n +2 | grep -q .
+    # Read every line before testing: `grep -q` quits at the first one, and under
+    # pipefail an upstream stage that then gets SIGPIPE (several listeners, IPv4 and
+    # IPv6) would turn "busy" into "free" (shellcheck SC2337).
+    local listeners
+    listeners="$(ss -ltn "sport = :$1" 2>/dev/null | tail -n +2)" || true
+    [ -n "$listeners" ]
   else
     ( exec 3<>"/dev/tcp/127.0.0.1/$1" ) 2>/dev/null
   fi
