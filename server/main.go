@@ -484,6 +484,7 @@ var schedulerStarts = []schedulerStart{
 	startRecoverAdminAlertScheduler,
 	startBreakGlassReviewReminderScheduler,
 	startReadQuotaAlertsScheduler,
+	startSQLiteIntegrityScheduler,
 }
 
 // coreWiringSteps is every core wiring step, in the order initializeCoreService
