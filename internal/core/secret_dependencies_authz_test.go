@@ -57,6 +57,9 @@ func newDepAuthzCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 	c := &KeyorixCore{storage: store.NewLocalStorage(db), now: func() time.Time { return now }}
 	// GrantSecretACL (grantDepACL) refuses an acting account that is not active (#4159).
 	ensureActiveActor(t, c.storage, 1)
+	// GrantSecretACL refuses a grantee with no live user row like any other non-member
+	// (OWNERSHIP-ORACLE-SHARE-1), so the ACL-granted actor must exist too.
+	ensureActiveActor(t, c.storage, authzTestActor)
 	return c, db
 }
 

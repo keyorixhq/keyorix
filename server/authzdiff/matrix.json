@@ -4641,6 +4641,9 @@
       "core_entries": [
         "ShareSecret",
         "ShareSecretWithGroup"
+      ],
+      "guard_reach": [
+        "Authorize"
       ]
     },
     {
@@ -11430,7 +11433,9 @@
       "secret_reading": false,
       "reached_by_all_ops": 2,
       "infra": false,
-      "guards": null,
+      "guards": [
+        "Authorize"
+      ],
       "core_refusal": "typed"
     },
     {

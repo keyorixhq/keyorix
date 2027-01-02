@@ -269,7 +269,7 @@ Population: 394 REST routes (217 in scope), 89 gRPC methods (47 in scope).
 | `SetSecretSchedule` | Y |  | none |  | PUT /api/v1/secrets/{id}/schedule | — | no gRPC |
 | `SetSecretTags` | Y |  | typed | Authorize | PUT /api/v1/secrets/{id}/tags | — | no gRPC |
 | `SetUserRoles` | Y |  | typed | requireGranterHoldsRolePermissions, Authorize, guardLastProjectAdmin | PUT /api/v1/users/{id}/roles | — | no gRPC |
-| `ShareSecret` | Y |  | typed |  | POST /api/v1/secrets/{id}/share | keyorix.v1.ShareService.ShareSecret |  |
+| `ShareSecret` | Y |  | typed | Authorize | POST /api/v1/secrets/{id}/share | keyorix.v1.ShareService.ShareSecret |  |
 | `ShareSecretWithGroup` | Y |  | typed |  | POST /api/v1/secrets/{id}/share | keyorix.v1.ShareService.ShareSecret |  |
 | `SimulateRotation` | Y |  | none |  | POST /api/v1/secrets/{id}/rotation/simulate | — | no gRPC |
 | `StartImpersonation` | Y |  | none | Authorize | POST /api/v1/admin/impersonate | — | no gRPC |

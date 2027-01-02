@@ -57,6 +57,11 @@ func newACLCore(t *testing.T) (*KeyorixCore, *gorm.DB) {
 	for _, actor := range []uint{1, 99} {
 		ensureActiveActor(t, c.storage, actor)
 	}
+	// GrantSecretACL refuses a grantee with no live user row like any other
+	// non-member (OWNERSHIP-ORACLE-SHARE-1), so the seeded members must exist too.
+	for _, uid := range []uint{1, 5, 7, 42, 55, 100} {
+		ensureActiveActor(t, c.storage, uid)
+	}
 	return c, db
 }
 

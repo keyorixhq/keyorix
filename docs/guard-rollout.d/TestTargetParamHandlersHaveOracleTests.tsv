@@ -1,0 +1,1 @@
+TestTargetParamHandlersHaveOracleTests	internal/core/guards	#6553	OWNERSHIP-ORACLE-SHARE-1: a core method that takes a target user next to an actor, or a RecipientID request, must name an existing oracle test or sit in the not-swept list; reports only until promoted

@@ -76,6 +76,10 @@ func (h *ShareHandler) ShareSecret(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if shareErr != nil {
+		if errors.Is(shareErr, core.ErrShareSecretNotReadable) {
+			sendShareGateDenied(w)
+			return
+		}
 		// An expired secret is errclass.NotFound (core reads the secret before it judges
 		// ownership, so a 409 "expired" would tell a non-owner which ids are expired).
 		// A refusal names its reason through core.ShareRefusalMessage (a recipient outside
@@ -190,4 +194,17 @@ func (h *ShareHandler) RevokeShare(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// sendShareGateDenied answers a caller who may not even read the secret exactly as the
+// route's permission gate answers a secret that does not exist (middleware
+// forbiddenResponse: same status, same keys, same text), so the two cannot be told
+// apart (OWNERSHIP-ORACLE-SHARE-1). It deliberately does not go through sendError,
+// whose body carries an extra "success" key.
+func sendShareGateDenied(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = encodeJSONResponse(w, map[string]any{
+		"error": "Forbidden", "message": "Insufficient permissions", "code": http.StatusForbidden,
+	})
 }

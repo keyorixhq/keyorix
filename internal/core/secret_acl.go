@@ -112,6 +112,16 @@ func (c *KeyorixCore) GrantSecretACL(ctx context.Context, actorID, secretID, use
 	} else if !isMember {
 		return notMember()
 	}
+	// A soft-deleted user keeps its project grant rows, so the membership read above
+	// counts it, and the upsert below does not look at the user row: the grant used to
+	// succeed and the admin could tell a deleted grantee from an unknown one
+	// (OWNERSHIP-ORACLE-SHARE-1). ShareSecret refuses it as an unknown recipient (#4641).
+	if _, uerr := c.storage.GetUser(ctx, userID); uerr != nil {
+		if errors.Is(uerr, storage.ErrUserNotFound) {
+			return notMember()
+		}
+		return fmt.Errorf("failed to verify grantee: %w", uerr)
+	}
 
 	permsJSON, err := EncodeSecretACLPerms(perms)
 	if err != nil {

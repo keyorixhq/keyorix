@@ -155,6 +155,12 @@ var (
 	// ErrShareGroupNotInProject: the recipient group holds no role in the secret's
 	// project.
 	ErrShareGroupNotInProject = newPermissionSentinel("not authorized: the recipient group has no role in the secret's project")
+	// ErrShareSecretNotReadable: the caller is not the owner and may not read the
+	// secret. It carries no reason on purpose (ShareRefusalMessage has no text for it):
+	// naming "not the owner" would tell a caller who cannot see the secret that it
+	// exists (OWNERSHIP-ORACLE-SHARE-1). Transports answer it as the route gate answers
+	// a secret that does not exist.
+	ErrShareSecretNotReadable = newPermissionSentinel("not authorized to share this secret")
 )
 
 // shareRefusal wraps a share-management sentinel so it reads as a permission denial
