@@ -1,0 +1,2 @@
+### Testing
+- **The edge binary-size guard says which web UI it measured.** `TestEdgeFootprint_BinarySize` builds with whatever is in `server/webui/dist`: the committed placeholder page in the merge queue (about 1 KB), the built UI in release-dry-run (about 1.7 MB more in the binary). Its log line and its over-budget message now print the embedded dist size, so a row crossed by the dist and a row crossed by code growth can be told apart from the log alone. No budget row changed.

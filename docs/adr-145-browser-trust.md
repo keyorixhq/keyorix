@@ -1,6 +1,6 @@
 # ADR-145: What the browser is allowed to trust (as built)
 
-**Status:** Proposed. Part A describes the code on main as built. Part B lists the rules decided on 2026-12-25 and built on 2026-12-31, each with the session that built it. Decided 2026-12-25 (Andrei, FABLE-INFOSEC-WEB-1 decision D-W5 (a)): one ADR for the browser-facing rules.
+**Status:** Proposed. Part A and Part B describe the code on main as built (Part B was decided first and built by INFOSEC-WEB-SSO-PAGES-2). Decided 2026-12-25 (Andrei, FABLE-INFOSEC-WEB-1 decision D-W5 (a)): one ADR for the browser-facing rules.
 **Date:** 2026-12-31
 **Related:** ADR-028 (credential delivery and setup links), ADR-123, ADR-124 and ADR-130 (web UI, Proposed), `server/middleware/INVARIANTS.md`, `server/http/INVARIANTS.md`, `web/src/INVARIANTS.md`, `docs/operator/csrf-session-binding.md`, `docs/operator/proxy-access-logs.md`.
 
@@ -72,14 +72,14 @@ The rules the web UI relies on (response headers, cookie flags, CSRF, CORS, toke
 | The server's own access log never holds a query value unless the key is allowlisted and the value has that key's shape; setup tokens and SSO callback queries are redacted. | `server/middleware/logger.go`; `INV-MW-access-log-query-redact-by-default` | `server/middleware/logger_test.go:TestLogger_RedactsSetupToken`, `server/middleware/logger_test.go:TestLogger_RedactsSSOCallbackQuery`, and the guards named in the invariant |
 | What an operator's own reverse proxy logs is outside the code. | `docs/operator/proxy-access-logs.md` | not testable here |
 
-### Part B: decided 2026-12-25, built 2026-12-31
+### Part B: decided and built
 
-Decided 2026-12-25 as FABLE-INFOSEC-WEB-1 D-W2 (a). Built 2026-12-31 by **INFOSEC-WEB-SSO-PAGES-2** (ADR-028, amendment 2026-12-31); each rule below describes the code on main:
+Decided 2026-12-25 as FABLE-INFOSEC-WEB-1 D-W2 (a). Built 2026-12-31 by **INFOSEC-WEB-SSO-PAGES-2** (ADR-028, amendment 2026-12-31):
 
-- The setup page moves to `/setup` and the token moves to the URL fragment (`<base_url>/setup#<token>`), which a browser never sends, so no server or proxy log and no Referer sees it. The page reads the token's description through `POST /auth/setup/describe`. The link is built in `internal/core/setup_delivery.go` and the route is `/setup` in `web/src/App.tsx`. Links sent before the change were `<base_url>/auth/setup/<token>`; A8 masks those.
-- The SSO completion page is `/sso/complete` (`server/wire_sso.go`, `web/src/App.tsx`); it used to be `/auth/sso/complete`.
-- The old `/auth/` page URLs answer the API's JSON 404 (`isBackendRoute` in `server/http/router.go` covers the `/auth/` prefix), so a page URL is never served by the API router as HTML.
-- The setup-token lookup, `POST /auth/setup/describe`, has a per-address failure limit (FABLE-INFOSEC-WEB-1 F14: `setupLookupFailureBurst` and `setupLookupFailureRefill` in `server/http/failure_budgets.go`, applied in `server/http/router.go`). The old `GET /auth/setup/{token}` route no longer exists.
+- The setup page is `/setup` and the token rides in the URL fragment (`<base_url>/setup#<token>`, `internal/core/setup_delivery.go`), which a browser never sends, so no server or proxy log and no Referer sees it. The page reads the token's description through `POST /auth/setup/describe` and consumes it through `POST /auth/setup/consume`; both carry the token in the body (`server/http/router.go`).
+- The SSO completion page is `/sso/complete` (`server/wire_sso.go`, `web/src/App.tsx`).
+- The old page URLs `/auth/setup/<token>` and `/auth/sso/complete` answer the API's JSON 404, so a page URL is never served by the API router as HTML (`server/http/setup_sso_pages_test.go:TestSetupLink_OldAuthPathsAreGone`). A user who opens a setup link sent before the change still puts the token in the request path, so a proxy in front of the server logs it; A8's setup-token row covers the web nginx.
+- `POST /auth/setup/describe` has a per-address failure limit (FABLE-INFOSEC-WEB-1 F14; `server/http/failure_budgets.go`, `INV-HTTP-setup-lookup-budgeted`).
 
 A8's setup-token row remains for links sent before the change, and ADR-028 carries the amendment.
 
