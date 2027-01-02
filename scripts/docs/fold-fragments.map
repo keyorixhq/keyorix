@@ -15,3 +15,4 @@
 purge	soft_delete & purge
 soft_delete	soft_delete & purge
 audit	audit.siem
+identity_providers	oidc

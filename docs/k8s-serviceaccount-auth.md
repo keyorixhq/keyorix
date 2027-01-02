@@ -20,6 +20,10 @@ opaque machine token: same roles, same scope confinement, same audit actor
   ([ADR-030](./adr-030-machine-token-authentication.md)) there. Details and the air-gapped case:
   [CONFIGURATION.md, `oidc`](./CONFIGURATION.md#oidc) and
   [ADR-075](./adr-075-airgap-oidc-federation.md).
+- If the issuer's certificate is signed by a private CA (the cluster CA, or your organisation's
+  CA), give Keyorix that CA with `identity_providers.ca_bundle_file`, or `ca_bundle_file` on this
+  one issuer entry. It is added to the system roots for identity-provider requests only:
+  [docs/operator/sso-private-ca.md](./operator/sso-private-ca.md).
 - You need to be a project admin (to create the machine identity, grant a role and add a
   binding) and an operator (to edit the server configuration).
 
