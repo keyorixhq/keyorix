@@ -34,7 +34,7 @@ terminal: not run in the sandbox (no pty); run on the e2e VM in section 6.3.
 v0.97.0 to `main`, rollback and restore: **PASS**, except that the documented restore into **wiped volumes
 failed** then ([#5356](https://github.com/keyorixhq/keyorix/issues/5356)); the fix is on `main` and the same restore
 was re-run in containers on 2026-12-22 (PG-CONTAINER-DRILL-3, section 6.1a): **PASS** on PostgreSQL 15 and 16. The
-v0.97.0 CLI echoes the TOTP code at `mfa activate` and `mfa stepup` (hidden on `main`), and `rotate-kek` showed no
+v0.97.0 CLI echoes the TOTP code at `mfa activate` and `mfa stepup` (hidden on `main`, seen on a pty in 6.3a), and `rotate-kek` showed no
 prompt on the v0.97.0 image. The recovery key is in no Docker log. Helm/kind: J1 to J6 pass nightly on
 GitHub, and two server replicas were run on a kind cluster on the VM (6.5): install, cross-replica write and
 read, rolling restart, kill of one replica during writes, `helm upgrade` under writes and the audit chain (VALID through the API) pass;
@@ -445,9 +445,9 @@ default mode, which echoes what is typed.
 |---|---|---|---|---|
 | 5.3.1 | `keyorix login --server https://127.0.0.1:<port> --username admin` (no `KEYORIX_PASSWORD`, no `KEYORIX_MFA_CODE`) | `Password: ` | hidden | PASS (6.3) |
 | 5.3.2 | the same, an MFA account | `Authenticator code (or an unused recovery code): ` | hidden | PASS (6.3) |
-| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:193` -> `promptSecretLine`), not run on a pty |
+| 5.3.3 | `keyorix mfa enroll`, then `keyorix mfa activate` (no `KEYORIX_MFA_CODE`, no `KEYORIX_PASSWORD`) | `Enter TOTP code from your authenticator app: ` | hidden (was **line: the code is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; PASS on `main` (6.3a, pty run, hidden, exit 0) |
 | 5.3.4 | the same | `Account password: ` | hidden | PASS (6.3) |
-| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptSecretLine`), not run on a pty |
+| 5.3.5 | `keyorix mfa stepup` | `Enter TOTP or recovery code: ` | hidden (was **line: a recovery code typed here is echoed** before CLI-PROMPT-ECHO-1) | FAIL on v0.97.0; PASS on `main` (6.3a, pty run, hidden for a TOTP code and for a recovery code, exit 0) |
 | 5.3.6 | `keyorix change-password` | `Current password: `, `New password: `, `Confirm new password: ` | hidden | PASS (6.3) |
 | 5.3.7 | `keyorix secret create --name x --interactive` | `Secret value (hidden): `, `Confirm secret value (hidden): ` | hidden | PASS (6.3) |
 | 5.3.8 | `keyorix-server admin audit export-checkpoint-key --passphrase-stdin --output ./k` on a terminal | `Master passphrase: ` | hidden | PASS (6.3) |
@@ -458,9 +458,8 @@ Rows 5.3.3 and 5.3.5 (`mfa activate`, `mfa stepup`) read with `promptLine` and e
 CLI-PROMPT-ECHO-1: a TOTP code is one-time, a recovery code is a long-lived credential until used. They
 now read through `promptSecretLine`, the same no-echo path as the password prompts; a unit test
 (`TestCodePrompts_HiddenOnTerminal`) drives each code prompt with stdin simulated as a terminal and
-asserts the code is not written to the output stream, but only a real terminal can confirm the screen,
-so both rows stay pending e2e VM. CLI-PROMPT-ECHO-1 could not open a pty either (`os.openpty()`:
-`PermissionError: [Errno 1] Operation not permitted`) and recorded no terminal result.
+asserts the code is not written to the output stream. The screen was then confirmed on a real pty with a
+`main` build (6.3a): both rows PASS.
 
 Row 5.3.9 was written before #5065, which gave `rotate-kek` distinct labels for the current and the new
 passphrase and a confirmation of the new one (`internal/crypto/passphrase.go`, `AsCurrent` / `AsNew`,
@@ -678,8 +677,8 @@ masked. The CLI and server named in each row are the ones that ran.
 |---|---|---|---|---|
 | 5.3.1 | `keyorix login`, v0.97.0 | `Password:` | hidden | PASS |
 | 5.3.2 | the same, MFA account | `Authenticator code (or an unused recovery code):` | hidden | PASS |
-| 5.3.3, 5.3.4 | `mfa enroll`, `mfa activate`, v0.97.0 | `Enter TOTP code from your authenticator app:`, then `Account password:` | **TOTP code echoed**, password hidden | **FAIL on v0.97.0** (known, CLI-PROMPT-ECHO-1); not run on a `main` build, hidden there by code only (`cli/cmd/mfa.go:193`) |
-| 5.3.5 | `mfa stepup`, v0.97.0 | `Enter TOTP or recovery code:` | **echoed** | FAIL on v0.97.0; hidden on `main` by code (`cli/cmd/mfa.go:197` -> `promptSecretLine`), not run on a pty |
+| 5.3.3, 5.3.4 | `mfa enroll`, `mfa activate`, v0.97.0 | `Enter TOTP code from your authenticator app:`, then `Account password:` | **TOTP code echoed**, password hidden | **FAIL on v0.97.0** (known, CLI-PROMPT-ECHO-1); hidden on `main`, see 6.3a |
+| 5.3.5 | `mfa stepup`, v0.97.0 | `Enter TOTP or recovery code:` | **echoed** | FAIL on v0.97.0; PASS on `main` (6.3a) |
 | 5.3.6 | `change-password`, v0.97.0 | `Current password:`, `New password:`, `Confirm new password:` | hidden | PASS |
 | 5.3.7 | `secret create --interactive`, v0.97.0 | `Secret value (hidden):` | hidden | PASS |
 | 5.3.8 | `admin audit export-checkpoint-key --passphrase-stdin --output /tmp/k`, `docker compose run`, `main` image | `Master passphrase:` | hidden | PASS |
@@ -687,6 +686,27 @@ masked. The CLI and server named in each row are the ones that ran.
 | 5.3.9b | the same with a different confirmation | the three prompts | hidden | PASS: `Error: the two passphrases do not match; nothing was changed, run the command again`, exit 1 |
 | 5.3.9c | the same command on the **v0.97.0** server image | none | n/a | **FAIL (observed once)**: no prompt and no output at all (`docker logs` empty) for the 11 minutes the container was up, until I removed it. Not root-caused; the labels and the confirmation came with #5065, which `main` has. |
 | 5.3.10 | `keyorix login` and `admin audit export-checkpoint-key`, prompt left unanswered | `Password:` and `Master passphrase:` | n/a | PASS |
+
+### 6.3a The CLI prompts on a `main` build (E2E-VM-CATCHUP-2, 2027-01-02)
+
+The same kind of driver (Python `pty.fork`, answers from a 0600 file, reads the termios ECHO flag of the
+master side at each prompt and checks whether the typed answer appears in the screen text), with a CLI
+built from `main` at 17eda78 on the e2e VM, against a native server with a fresh user. A control pair
+proves the driver can see an echo: a plain `input()` prompt reads echo on and shows the answer, a
+`getpass` prompt reads echo off and does not.
+
+| Row | Command | Prompt seen | Echo flag | Answer on screen | Exit | Result |
+|---|---|---|---|---|---|---|
+| 5.3.1 | `keyorix login` | `Password:` | off | no | 0 | PASS |
+| 5.3.3 | `mfa enroll`, then `mfa activate` | `Enter TOTP code from your authenticator app:`, then `Account password:` | off, off | no, no | 0 | PASS (`enroll` asks nothing, it shows the setup key) |
+| 5.3.2 | `keyorix login`, MFA account | `Password:`, then `Authenticator code (or an unused recovery code):` | off, off | no, no | 0 | PASS |
+| 5.3.5 | `mfa stepup`, TOTP code | `Enter TOTP or recovery code:` | off | no | 0 | PASS |
+| 5.3.5 | `mfa stepup`, recovery code | `Enter TOTP or recovery code:` | off | no | 0 | PASS |
+| 5.3.7 | `secret create --interactive` | `Secret value (hidden):`, `Confirm secret value (hidden):` | off, off | no, no | 4 | prompts PASS; the exit is the server's 403, the new user has no create permission |
+| 5.3.6 | `change-password` | `Current password:`, `New password:`, `Confirm new password:` | off x3 | no | 0 | PASS |
+| 5.3.10 | `keyorix login`, prompt left unanswered | `Password:` on screen before the wait | n/a | n/a | killed by the driver | PASS |
+
+Rows 5.3.8 and 5.3.9 (server-side passphrase prompts) were not repeated here; their results are in 6.3.
 
 The `docker compose run` containers got a terminal because the driver's own pty was passed through; a
 cron job has none, which is why the backup lines in pilot-install.md use `exec -T`.
@@ -870,8 +890,6 @@ and Docker logs (6.4).
   backend was not tried).
 - SSO: the lost-admin walk for an SSO-shaped account is 5.4; pending is the IdP login itself (the Keycloak
   journey) and PostgreSQL 17.
-- `mfa activate` and `mfa stepup` on a `main` terminal: hidden by code and by `TestCodePrompts_HiddenOnTerminal`, not yet
-  seen on a pty (6.3 ran them on v0.97.0, where the code is echoed).
 - The restore into wiped volumes failed as documented on v0.97.0 (6.1.6, issue #5356); it is fixed on `main` and
   passed in containers on 2026-12-22 (6.1a). `rotate-kek` gave no prompt on the v0.97.0 image (6.3, 5.3.9c);
   that is not fixed here.

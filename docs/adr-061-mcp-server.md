@@ -437,7 +437,7 @@ Changelog wording (for the code PR, `changelog.d/<PR>-mcp-safe-by-default.md`):
 | MCP mapping: each code maps to its fixed text, no server text passes through; missing `X-Keyorix-Agent-Policy` withholds the value; generic text kept for not-found/allowlist | `internal/mcp/server_test.go` (the three `genericReadError` assertions are rewritten, not deleted) |
 | Lease: agent with `dynamic_secrets.lease` issues by ref, default 900 s, request above 3600 s clamped, issuer stored, revoke-own works, revoking another identity's lease refused, no renew tool | `TestAgentLease_*` (`internal/core`, SQLite and Postgres), `internal/mcp` tool tests |
 | Authz matrix: the new route and both permissions appear in `server/authzdiff/matrix.json` | regenerated matrix, existing authzdiff test |
-| Real run: demo scenario (refuse, grant, read, lease) against a real server | `scripts/demo/scenario-mcp-readonly.sh`, pending e2e VM |
+| Real run: demo scenario (refuse, grant, read, lease) against a real server | `scripts/demo/scenario-mcp-readonly.sh`; run on the e2e VM 2027-01-02: refuse, grant, read and lease (issue, use, revoke, refused outside the allow-list) behave as written; the script's own tool-list assertion still expects two tools and fails at that step until it is updated |
 
 ### 7. Size and order of the code change
 
