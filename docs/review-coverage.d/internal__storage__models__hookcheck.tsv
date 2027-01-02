@@ -1,0 +1,1 @@
+internal/storage/models/hookcheck	none	-	test helper: checks that GORM registers the model hooks; used by the models tests and hookcheck/cmd, never linked into a shipped binary	test-helper
