@@ -64,6 +64,14 @@ type DatabaseConfig struct {
 	// start. Read it through EffectiveSchemaFloorCheckInterval.
 	SchemaFloorCheckInterval string `yaml:"schema_floor_check_interval"`
 
+	// IntegrityCheckInterval is how often a running server checks its SQLite
+	// file table by table with PRAGMA integrity_check (docs/edge-deployment.md).
+	// A Go duration; empty is DefaultSQLiteIntegrityCheckInterval (weekly), "0"
+	// turns the check off, below MinSQLiteIntegrityCheckInterval refuses to
+	// start. Read it through EffectiveSQLiteIntegrityCheckInterval. Not applied
+	// to the Postgres backend.
+	IntegrityCheckInterval string `yaml:"integrity_check_interval"`
+
 	// PostgreSQL — use DSN directly or set individual fields
 	DSN      string `yaml:"dsn"` // e.g. "host=localhost user=keyorix dbname=keyorix port=5432 sslmode=require"
 	Host     string `yaml:"host"`
@@ -507,6 +515,9 @@ func validateStorageSection(c *Config) error {
 		return err
 	}
 	if _, err := c.Storage.Database.EffectiveSchemaFloorCheckInterval(); err != nil {
+		return err
+	}
+	if _, err := c.Storage.Database.EffectiveSQLiteIntegrityCheckInterval(); err != nil {
 		return err
 	}
 	// ADR-112 Amendment 4: a compliance profile refuses insecure_audit_skip_reads.
