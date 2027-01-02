@@ -6,9 +6,10 @@
 //   - 429 was refused before any work: any method is repeated.
 //   - 503 on GET/HEAD/OPTIONS is repeated (a read changes nothing), except the answer that
 //     says a mutation was partly applied.
-//   - 503 on a request that changes something is repeated only for the two fixed "lookup
-//     failed" sentences of the auth gates, which are written before the handler runs.
-//     storage_unavailable is NOT among them: the server also answers it when a commit's
+//   - 503 on a request that changes something is repeated only for the answers written before
+//     the handler runs: the two fixed "lookup failed" sentences of the auth gates, and the
+//     admission refusal (`error: Overloaded`, ADR-142), which the server sends without running
+//     the handler. storage_unavailable is NOT among them: the server also answers it when a commit's
 //     outcome is unknown (COMMIT-OUTCOME-503-1), with the same text, so the change may have
 //     landed. Nor is audit_unavailable (a withheld credential can already be committed), the
 //     partly-applied answer, the SQLite write-gate "busy" answer (a request may have run
@@ -199,6 +200,10 @@ const (
 	msgAuthenticationUnavailable = "authentication temporarily unavailable, please retry"
 )
 
+// codeOverloaded is the `error` of the admission refusal (server/middleware admissionRefusedBody,
+// which this separate module cannot import): 503 with Retry-After, written before any handler runs.
+const codeOverloaded = "Overloaded"
+
 // answerMayBeRepeated applies the rules of the file comment to one answer. For a 503 it reads
 // at most retryPeekBytes of the body and puts the bytes back, so the caller still sees it all.
 func answerMayBeRepeated(req *http.Request, resp *http.Response) bool {
@@ -222,6 +227,9 @@ func answerMayBeRepeated(req *http.Request, resp *http.Response) bool {
 	// storage_unavailable is deliberately absent: for a mutation it can mean "commit outcome
 	// unknown" (internal/core/storage_read_class.go, mutation_audit_tx.go), and a replay could
 	// duplicate a grant or turn an applied delete into a 404.
+	if code == codeOverloaded {
+		return true
+	}
 	if code == "ServiceUnavailable" {
 		return msg == msgAuthorizeUnavailable || msg == msgAuthenticationUnavailable
 	}
