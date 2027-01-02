@@ -211,10 +211,15 @@ Measured figures:
 | 966 MB | SSD | pre-read, then `integrity_check` | 2.1 s + 14–15 s |
 | 966 MB | SSD | `quick_check` instead | 2.1–2.3 s |
 | not recorded | 7200 rpm disk, cold | whole-file `integrity_check` | 951 s |
-| 1.1 GB | virtual disk (about 55 MB/s), cold | the server's check: pre-read, then table by table | 20.6 s + 5.5 s (`audit_events` 5.3 s) |
-| 1.1 GB | same, cold | table by table, no pre-read | 2 min 28 s (`audit_events` 2 min 26 s) |
-| 1.1 GB | same, cold, 128 MB memory limit (pre-read skipped) | the server's check, table by table | 4 min 41 s (`audit_events` 4 min 31 s) |
+| 1.1 GB | virtual disk (about 55 MB/s), cold | table by table after a pre-read (the server does not pre-read, see below) | 20.6 s + 5.5 s (`audit_events` 5.3 s) |
+| 1.1 GB | same, cold | the server's check: table by table, no pre-read | 2 min 28 s (`audit_events` 2 min 26 s) |
+| 1.1 GB | same, cold, 128 MB memory limit (pre-read skipped) | table by table | 4 min 41 s (`audit_events` 4 min 31 s) |
 | 1.1 GB | same, after the pre-read | whole-file `quick_check` / `integrity_check` | 2.0 s / 5.5 s |
+
+The running server does not pre-read its database file: reading and closing the
+file from a second handle inside the server process drops the process's own
+SQLite file locks on it. Only `admin validate`, whose process has no other
+connection to the file, pre-reads.
 
 The checker's own peak memory was 23–82 MB in those runs. In the 1.1 GB runs
 the process peaked at about 51 MB resident with and without the 128 MB limit

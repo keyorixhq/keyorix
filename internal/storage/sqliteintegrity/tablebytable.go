@@ -30,6 +30,12 @@ type Options struct {
 	Pause          time.Duration
 	WALGrowthLimit int64
 	WALPoll        time.Duration
+	// NoPreRead skips reading the file first. Set it in a process that holds
+	// its own SQLite connections to the file, such as the server: PreRead opens
+	// and closes the main file outside SQLite, and closing any descriptor of a
+	// file drops all of the process's POSIX locks on it, including SQLite's
+	// (https://www.sqlite.org/howtocorrupt.html, section 2.2).
+	NoPreRead bool
 
 	// walSize reads the size of the -wal file and check runs one table's
 	// check; tests replace them.
@@ -110,7 +116,7 @@ func fileSize(path string) int64 {
 
 // CheckTableByTable checks the SQLite file at path the way a running server
 // can afford to: it reads the file first (unless it is larger than free
-// memory), then runs integrity_check(<table>) for sqlite_schema and every
+// memory, or Options.NoPreRead is set), then runs integrity_check(<table>) for sqlite_schema and every
 // table, each in its own short read on its own read-only connection, with a
 // pause between tables. While a table is read it watches the -wal file and
 // gives up when it grows by more than the limit.
@@ -155,11 +161,15 @@ func CheckTableByTable(ctx context.Context, path string, opt Options) (Report, e
 	if err != nil {
 		return rep, fmt.Errorf("integrity check: %w", err)
 	}
-	var doPreRead bool
-	doPreRead, rep.PreRead = PreReadDecision(size)
-	if doPreRead {
-		if _, err := PreRead(ctx, path); err != nil {
-			return rep, fmt.Errorf("integrity check: %w", err)
+	if opt.NoPreRead {
+		rep.PreRead = "not reading the file first (server process: SQLite file locks)"
+	} else {
+		var doPreRead bool
+		doPreRead, rep.PreRead = PreReadDecision(size)
+		if doPreRead {
+			if _, err := PreRead(ctx, path); err != nil {
+				return rep, fmt.Errorf("integrity check: %w", err)
+			}
 		}
 	}
 

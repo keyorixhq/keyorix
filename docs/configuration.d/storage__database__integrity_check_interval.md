@@ -11,8 +11,9 @@ storage:
 ```
 
 The first check runs one hour after start (or after one interval, if that is shorter), never
-during start-up. Each check reads the file once first so the pages are in memory, unless the file
-is larger than the free memory; the log line says which. Then it checks one table at a time
+during start-up. The server does not read the file first to warm the cache (closing a second
+handle on the database file inside the server process would drop the server's own SQLite file
+locks); the log line says so. It checks one table at a time
 (`integrity_check(<table>)`, which also compares every index with its table), each in its own
 short read on a separate read-only connection, with a pause between tables. If the WAL grows by
 more than 64 MB while one table is being read, the check stops, logs that it gave up and counts

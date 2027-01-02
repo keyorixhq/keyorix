@@ -47,7 +47,7 @@ var periodicMetrics = &collector{
 	),
 	duration: prometheus.NewDesc(
 		"keyorix_sqlite_integrity_check_duration_seconds",
-		"How long the last periodic SQLite integrity check took, pre-read included. Absent until the first check has run.",
+		"How long the last periodic SQLite integrity check took. Absent until the first check has run.",
 		nil, nil,
 	),
 }

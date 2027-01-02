@@ -23,13 +23,17 @@ import (
 	"net/url"
 	"strings"
 
-	_ "modernc.org/sqlite" // the module's only SQLite driver, registered as "sqlite"
+	"modernc.org/sqlite" // the module's only SQLite driver, registered as "sqlite"
 )
 
 // MaxReportedProblems is how many problem lines a Result keeps. SQLite stops
 // after this many plus one, so a badly damaged file does not produce a report
 // the size of the database.
 const MaxReportedProblems = 10
+
+// wholeDatabaseQuery asks for MaxReportedProblems+1 lines
+// (TestWholeDatabaseQuery_MatchesMaxReportedProblems).
+const wholeDatabaseQuery = "PRAGMA integrity_check(11)"
 
 // Advice is what an operator should do after a failed check. It deliberately
 // does not suggest VACUUM or REINDEX: both rewrite the file, and on a damaged
@@ -85,14 +89,20 @@ func OpenReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 // (TestTableByTable_WhatThePerTableFormCovers). The whole-database form runs in one read
 // transaction, which keeps a busy server's WAL from being reset until it ends.
 func Check(ctx context.Context, db *sql.DB, table string) (Result, error) {
-	arg := fmt.Sprint(MaxReportedProblems + 1)
-	if table != "" {
-		if strings.ContainsAny(table, "\"\x00") {
+	// No SQL is built from the table name: the table-valued form of the pragma
+	// takes it as a bound parameter (so a name with a quote in it is checked like
+	// any other, and one that does not exist is an error), and the whole-database
+	// form is a constant.
+	var rows *sql.Rows
+	var err error
+	if table == "" {
+		rows, err = db.QueryContext(ctx, wholeDatabaseQuery)
+	} else {
+		if strings.ContainsRune(table, 0) {
 			return Result{}, fmt.Errorf("integrity_check: unsupported table name %q", table)
 		}
-		arg = `"` + table + `"`
+		rows, err = db.QueryContext(ctx, "SELECT integrity_check FROM pragma_integrity_check(?)", table)
 	}
-	rows, err := db.QueryContext(ctx, "PRAGMA integrity_check("+arg+")") // nosemgrep: go.lang.security.audit.sqli.gosql-sqli.gosql-sqli, go.lang.security.audit.database.string-formatted-query.string-formatted-query -- arg is a number or a table name with quote and NUL rejected; PRAGMA cannot take a bound parameter
 	if err != nil {
 		return Result{}, fmt.Errorf("integrity_check: %w", err)
 	}
@@ -129,7 +139,21 @@ func IsCorruptError(err error) bool {
 	if err == nil {
 		return false
 	}
+	// The driver's error code first: the text of an open error carries the
+	// file's path, and a path containing "malformed" must not make a permission
+	// or missing-file error look like damage.
+	var se *sqlite.Error
+	if errors.As(err, &se) {
+		code := se.Code() & 0xff // the primary result code
+		return code == sqliteCorrupt || code == sqliteNotADB
+	}
 	s := err.Error()
 	return strings.Contains(s, "malformed") || strings.Contains(s, "SQLITE_CORRUPT") ||
 		strings.Contains(s, "not a database") || strings.Contains(s, "SQLITE_NOTADB")
 }
+
+// SQLite primary result codes (sqlite3.h).
+const (
+	sqliteCorrupt = 11 // SQLITE_CORRUPT
+	sqliteNotADB  = 26 // SQLITE_NOTADB
+)

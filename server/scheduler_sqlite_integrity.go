@@ -44,8 +44,15 @@ func startSQLiteIntegrityScheduler(ctx context.Context, cfg *config.Config, _ *c
 	first := min(sqliteIntegrityFirstDelay, interval)
 	log.Printf("SQLite integrity check: every %s, first in %s (%s)", interval, first, config.SQLiteIntegrityCheckIntervalSettingName)
 	runSchedulerAfter(ctx, "sqlite_integrity", interval, first, func() middleware.SchedulerOutcome {
-		return runSQLiteIntegrityCheck(ctx, file, sqliteintegrity.Options{}, log.Printf)
+		return runSQLiteIntegrityCheck(ctx, file, sqliteServerIntegrityOptions(), log.Printf)
 	})
+}
+
+// sqliteServerIntegrityOptions are the options of the check inside the server
+// process. It must not pre-read the main file: that opens and closes it outside
+// SQLite, which drops the server's own SQLite file locks on it.
+func sqliteServerIntegrityOptions() sqliteintegrity.Options {
+	return sqliteintegrity.Options{NoPreRead: true}
 }
 
 // sqliteIntegrityTarget is the SQLite file the check reads, and false when

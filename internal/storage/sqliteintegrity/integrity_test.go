@@ -133,14 +133,55 @@ func TestOpenReadOnly_PathIsEscaped(t *testing.T) {
 	}
 }
 
-func TestCheck_RejectsOddTableName(t *testing.T) {
+func TestWholeDatabaseQuery_MatchesMaxReportedProblems(t *testing.T) {
+	require.Equal(t, fmt.Sprintf("PRAGMA integrity_check(%d)", MaxReportedProblems+1), wholeDatabaseQuery)
+}
+
+// A NUL cannot be part of the name; any other name is a bound parameter, never
+// SQL: a table whose name contains a quote is listed and checked like the rest,
+// and a name that looks like SQL is only a name.
+func TestCheck_OddTableNames(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	seed(t, path)
+	w, err := sql.Open("sqlite", "file:"+path)
+	require.NoError(t, err)
+	_, err = w.Exec(`CREATE TABLE "we""ird"(a); INSERT INTO "we""ird" VALUES (1)`)
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
 	db, err := OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
 	defer db.Close() //nolint:errcheck
-	_, err = Check(t.Context(), db, `t") ; --`)
+	_, err = Check(t.Context(), db, "t\x00x")
 	require.Error(t, err)
+	_, err = Check(t.Context(), db, `t") ; DROP TABLE t; --`)
+	require.ErrorContains(t, err, "no such table")
+	tables, err := Tables(t.Context(), db)
+	require.NoError(t, err)
+	require.Contains(t, tables, `we"ird`)
+	require.Contains(t, tables, "t", "nothing was dropped")
+	for _, name := range tables {
+		r, err := Check(t.Context(), db, name)
+		require.NoError(t, err, name)
+		require.True(t, r.OK, name)
+	}
+}
+
+// IsCorruptError goes by SQLite's result code: a path whose text says
+// "malformed" or "not a database" does not turn a missing-file error into
+// damage, and a real non-database file is still damage.
+func TestIsCorruptError_UsesTheResultCodeNotThePathText(t *testing.T) {
+	dir := t.TempDir()
+	_, err := OpenReadOnly(t.Context(), filepath.Join(dir, "malformed not a database SQLITE_CORRUPT", "a.db"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "malformed", "premise: the path is in the error text")
+	require.False(t, IsCorruptError(err))
+
+	garbage := filepath.Join(dir, "garbage.db")
+	require.NoError(t, os.WriteFile(garbage, []byte(strings.Repeat("not sqlite at all ", 400)), 0o600))
+	_, err = OpenReadOnly(t.Context(), garbage)
+	require.Error(t, err)
+	require.True(t, IsCorruptError(err), "%v", err)
 }
 
 func TestPreRead_ReadsFileAndWAL(t *testing.T) {
