@@ -100,9 +100,10 @@ func runPruneSecretVersions(t *testing.T, db *gorm.DB) {
 		s := seedVersions(t, db, "prune-a", 5)
 		other := seedVersions(t, db, "prune-a-other", 5)
 
-		removed, err := ls.PruneSecretVersions(ctx, s.ID, 2)
+		removed, oldestKept, err := ls.PruneSecretVersions(ctx, s.ID, 2)
 		require.NoError(t, err)
 		assert.Equal(t, int64(3), removed)
+		assert.Equal(t, 4, oldestKept)
 		assert.Equal(t, []int{4, 5}, versionNumbers(t, db, s.ID))
 		assert.Equal(t, int64(2), commentCount(t, db, s.ID), "comments of removed versions go with them")
 
@@ -112,9 +113,10 @@ func runPruneSecretVersions(t *testing.T, db *gorm.DB) {
 
 	t.Run("keep 1 leaves only the current version", func(t *testing.T) {
 		s := seedVersions(t, db, "prune-b", 4)
-		removed, err := ls.PruneSecretVersions(ctx, s.ID, 1)
+		removed, oldestKept, err := ls.PruneSecretVersions(ctx, s.ID, 1)
 		require.NoError(t, err)
 		assert.Equal(t, int64(3), removed)
+		assert.Equal(t, 4, oldestKept, "with keep 1 the version kept is the current one")
 		assert.Equal(t, []int{4}, versionNumbers(t, db, s.ID))
 	})
 
@@ -123,26 +125,34 @@ func runPruneSecretVersions(t *testing.T, db *gorm.DB) {
 		for _, n := range []int{1, 3, 7, 8} {
 			require.NoError(t, db.Create(&models.SecretVersion{SecretNodeID: s.ID, VersionNumber: n, EncryptedValue: []byte{1}, EncryptionMetadata: []byte("{}")}).Error)
 		}
-		removed, err := ls.PruneSecretVersions(ctx, s.ID, 3)
+		removed, oldestKept, err := ls.PruneSecretVersions(ctx, s.ID, 3)
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), removed)
+		assert.Equal(t, 3, oldestKept)
 		assert.Equal(t, []int{3, 7, 8}, versionNumbers(t, db, s.ID))
 	})
 
 	t.Run("keep or fewer versions is a no-op", func(t *testing.T) {
 		s := seedVersions(t, db, "prune-c", 3)
 		for _, keep := range []int{3, 10} {
-			removed, err := ls.PruneSecretVersions(ctx, s.ID, keep)
+			removed, oldestKept, err := ls.PruneSecretVersions(ctx, s.ID, keep)
 			require.NoError(t, err)
 			assert.Zero(t, removed)
+			assert.Equal(t, 1, oldestKept, "keep %d: the oldest version there is stays", keep)
 		}
 		assert.Equal(t, []int{1, 2, 3}, versionNumbers(t, db, s.ID))
+
+		empty := seedVersions(t, db, "prune-none", 0)
+		removed, oldestKept, err := ls.PruneSecretVersions(ctx, empty.ID, 1)
+		require.NoError(t, err)
+		assert.Zero(t, removed)
+		assert.Zero(t, oldestKept, "a secret without versions keeps none")
 	})
 
 	t.Run("keep below 1 is refused and removes nothing", func(t *testing.T) {
 		s := seedVersions(t, db, "prune-d", 3)
 		for _, keep := range []int{0, -1} {
-			_, err := ls.PruneSecretVersions(ctx, s.ID, keep)
+			_, _, err := ls.PruneSecretVersions(ctx, s.ID, keep)
 			require.Error(t, err)
 		}
 		assert.Equal(t, []int{1, 2, 3}, versionNumbers(t, db, s.ID))

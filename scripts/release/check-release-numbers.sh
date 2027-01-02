@@ -7,11 +7,15 @@
 #
 # Derived, never typed:
 #   EPOCH   `const currentSchemaEpoch = N` in internal/storage/factory_schema_epoch.go
+#   PROTO   `const dekRotationProtocol = N` in internal/encryption/rotation_protocol.go
 #   SBOMS   Makefile recipe lines running `cyclonedx-gomod app` (one Go SBOM per shipped binary)
 #   LINKS   Makefile recipe lines running `node scripts/link-sbom.mjs` (frontend SBOM linked into each
 #           server Go SBOM)
 # Quoted, and compared:
 #   docs/operator/upgrade-rollback.md   the `main` row of the epoch table names EPOCH
+#   docs/UPGRADING.md section 7       "today `main`, schema epoch N" names EPOCH, "records (N today, v0.97.0
+#                                       implements" names PROTO (the two numbers #6452 found stale)
+#   docs/operator/upgrade-rollback.md   "records DEK rotation protocol N" names PROTO
 #   docs/adr-101-...floor.md            no "(it is now N" with N other than EPOCH
 #   docs/adr-073-...coverage.md         the `release-counts:` marker equals SBOMS and LINKS
 #   docs/releases/RELEASE-CHECKLIST.md  "Expect N binaries, N SBOMs" has N = SBOMS
@@ -34,19 +38,31 @@ first_num() { # FILE REGEX-with-one-group: the number captured by the first matc
 }
 
 check_tree() {
-    local root=$1 f epoch sboms links n
+    local root=$1 f epoch proto sboms links n
     f="$root/internal/storage/factory_schema_epoch.go"
     [ -f "$f" ] || { echo "no $f" >&2; exit 2; }
     epoch=$(first_num "$f" '^const currentSchemaEpoch = ([0-9]+).*')
     [ -n "$epoch" ] || bad "$f: no 'const currentSchemaEpoch = N'"
+    f="$root/internal/encryption/rotation_protocol.go"
+    [ -f "$f" ] || { echo "no $f" >&2; exit 2; }
+    proto=$(first_num "$f" '^const dekRotationProtocol = ([0-9]+).*')
+    [ -n "$proto" ] || bad "$f: no 'const dekRotationProtocol = N'"
     sboms=$(grep -c -E '^	[^#]*cyclonedx-gomod app -json' "$root/Makefile" || true)
     links=$(grep -c -E '^	node scripts/link-sbom\.mjs ' "$root/Makefile" || true)
     [ "$sboms" -gt 0 ] && [ "$links" -gt 0 ] || bad "Makefile: found $sboms Go SBOM and $links link recipe lines"
-    echo "derived: schema epoch $epoch, $sboms Go SBOMs, $links frontend links"
+    echo "derived: schema epoch $epoch, DEK rotation protocol $proto, $sboms Go SBOMs, $links frontend links"
 
     f="$root/docs/operator/upgrade-rollback.md"
     n=$(first_num "$f" '^\| `main`[^|]*\| ([0-9]+) \|.*')
     if [ -z "$n" ]; then bad "$f: no table row '| \`main\` ... | <epoch> |'"; elif [ "$n" != "$epoch" ]; then bad "$f: the main row says schema epoch $n, the code says $epoch"; fi
+
+    f="$root/docs/UPGRADING.md"
+    n=$(first_num "$f" '.*today `main`, schema epoch ([0-9]+).*')
+    if [ -z "$n" ]; then bad "$f: no 'today \`main\`, schema epoch N' in section 7"; elif [ "$n" != "$epoch" ]; then bad "$f: section 7 says main is at schema epoch $n, the code says $epoch"; fi
+    n=$(first_num "$f" '.*records \(([0-9]+) today, v0\.97\.0 implements.*')
+    if [ -z "$n" ]; then bad "$f: no 'records (N today, v0.97.0 implements' in section 7"; elif [ "$n" != "$proto" ]; then bad "$f: section 7 says DEK rotation protocol $n today, the code says $proto"; fi
+    n=$(first_num "$root/docs/operator/upgrade-rollback.md" '.*records DEK rotation protocol ([0-9]+) \.\.\..*')
+    if [ -z "$n" ]; then bad "docs/operator/upgrade-rollback.md: no 'records DEK rotation protocol N ...'"; elif [ "$n" != "$proto" ]; then bad "docs/operator/upgrade-rollback.md: says DEK rotation protocol $n, the code says $proto"; fi
 
     f=$(ls "$root"/docs/adr-101-*.md 2>/dev/null | head -n 1)
     if [ -z "$f" ]; then bad "docs/adr-101-*.md not found"; else
@@ -77,8 +93,8 @@ selftest() {
     local work rc st=0
     work=$(mktemp -d)
     trap 'rm -rf "$work"' RETURN
-    mkdir -p "$work/g/internal/storage" "$work/g/docs/operator" "$work/g/docs/releases"
-    for p in Makefile SECURITY.md internal/storage/factory_schema_epoch.go docs/operator/upgrade-rollback.md docs/releases/RELEASE-CHECKLIST.md; do cp "$ROOT/$p" "$work/g/$p"; done
+    mkdir -p "$work/g/internal/storage" "$work/g/internal/encryption" "$work/g/docs/operator" "$work/g/docs/releases"
+    for p in Makefile SECURITY.md internal/storage/factory_schema_epoch.go internal/encryption/rotation_protocol.go docs/UPGRADING.md docs/operator/upgrade-rollback.md docs/releases/RELEASE-CHECKLIST.md; do cp "$ROOT/$p" "$work/g/$p"; done
     cp "$ROOT"/docs/adr-101-*.md "$ROOT"/docs/adr-073-*.md "$work/g/docs/"
     run() { # NAME WANT(0|1) ROOT
         local rc=0
@@ -93,6 +109,9 @@ selftest() {
     }
     run "this tree: every quoted number equals the derived one" 0 "$work/g"
     mut "epoch table row for main says another epoch" docs/operator/upgrade-rollback.md 's/^(\| `main`[^|]*\| )[0-9]+/\199/'
+    mut "UPGRADING section 7 names the epoch main was at before #6452 (17)" docs/UPGRADING.md 's/(today `main`, schema epoch )[0-9]+/\117/'
+    mut "UPGRADING section 7 names the DEK protocol main was at before #6452 (4)" docs/UPGRADING.md 's/(records \()[0-9]+( today, v0\.97\.0 implements)/\14\2/'
+    mut "upgrade-rollback.md names another DEK protocol" docs/operator/upgrade-rollback.md 's/(records DEK rotation protocol )[0-9]+/\14/'
     mut "ADR-101 says the epoch 'is now' another number" "$(cd "$work/g" && ls docs/adr-101-*.md)" 's/\(the current number is/(it is now 9, the current number is/'
     mut "ADR-073 marker with another SBOM count" "$(cd "$work/g" && ls docs/adr-073-*.md)" 's/go-sboms=[0-9]+/go-sboms=8/'
     mut "ADR-073 marker with another link count" "$(cd "$work/g" && ls docs/adr-073-*.md)" 's/links=[0-9]+/links=4/'

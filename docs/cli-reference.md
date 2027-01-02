@@ -3131,6 +3131,7 @@ Commands for listing, creating, and inspecting Keyorix projects.
 - [`keyorix project health`](#keyorix-project-health) — Show the secret health summary for a project
 - [`keyorix project hygiene`](#keyorix-project-hygiene) — Show a project's security-hygiene posture (counts)
 - [`keyorix project list`](#keyorix-project-list) — List all projects
+- [`keyorix project membership`](#keyorix-project-membership) — List and advance project memberships (onboarding)
 - [`keyorix project resume-secrets`](#keyorix-project-resume-secrets) — Resume every suspended secret in a project -- restore value reads
 - [`keyorix project stats`](#keyorix-project-stats) — Show rich statistics for a project
 - [`keyorix project suspend-secrets`](#keyorix-project-suspend-secrets) — Suspend every secret in a project -- block value reads project-wide
@@ -3338,6 +3339,83 @@ keyorix project list
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `-o`, `--output` | `string` | `table` | Output format: table, json or yaml |
+
+## `keyorix project membership`
+
+List and advance project memberships (onboarding)
+
+Inspect and advance the onboarding of project members.
+
+A membership walks invited -\> identity_verified -\> provisioned -\> active; the
+project role is granted when it becomes active. With membership.validation_mode:
+allowlist an invitee who has accepted stays "invited" until a project admin
+advances it. Needs roles.assign on the project (project_admin has it).
+
+**Usage:** `keyorix project membership [command]`
+
+**Subcommands:**
+
+- [`keyorix project membership advance`](#keyorix-project-membership-advance) — Advance a membership to its next onboarding state
+- [`keyorix project membership list`](#keyorix-project-membership-list) — List a project's memberships
+
+## `keyorix project membership advance`
+
+Advance a membership to its next onboarding state
+
+Advance a project membership: verify (invited -\> identity_verified), provision
+(-\> provisioned) or activate (-\> active, which grants the project role).
+
+Name the membership by its id (the positional argument, see "project membership
+list") or by --user (an email address or user id). --to names the action; by
+default exactly one transition is made, and the server refuses a skipped step
+(for example activate on an "invited" membership). With --through, --to activate
+also performs the earlier steps that are still missing, one request each.
+
+**Usage:** `keyorix project membership advance <project> [membership-id] [flags]`
+
+**Examples:**
+
+```sh
+keyorix project membership advance payments 7 --to verify
+keyorix project membership advance payments --user bob@example.com --to activate --through
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `-o`, `--output` | `string` | `table` | Output format: table, json or yaml |
+| `--through` | — | — | Also run the earlier steps that are still missing, up to --to |
+| `--to` | `string` | — | Action to perform: verify, provision or activate (required) |
+| `--user` | `string` | — | Select the membership by user email or id instead of a membership id |
+
+## `keyorix project membership list`
+
+List a project's memberships
+
+List a project's memberships: membership id, user id, state, role.
+
+\<project\> is a project name or numeric ID. --state keeps one state (invited,
+identity_verified, provisioned, active, revoked). --stale keeps only memberships
+that have been invited for more than 7 days without being activated (the server's
+stale-invite view).
+
+**Usage:** `keyorix project membership list <project> [flags]`
+
+**Examples:**
+
+```sh
+keyorix project membership list payments
+keyorix project membership list payments --state invited -o json
+```
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `-o`, `--output` | `string` | `table` | Output format: table, json or yaml |
+| `--stale` | — | — | Only memberships invited more than 7 days ago and not yet activated |
+| `--state` | `string` | — | Only memberships in this state: invited, identity_verified, provisioned, active or revoked |
 
 ## `keyorix project resume-secrets`
 

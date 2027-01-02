@@ -15,13 +15,13 @@
 # raise the row in the PR that causes it and say why. Refresh the measured values
 # with `scripts/edge/footprint.sh --print`.
 darwin/arm64	full	85200000	66700
-darwin/arm64	airgap	62600000	-
+darwin/arm64	airgap	70000000	-
 linux/amd64	full	90500000	-
-linux/amd64	airgap	69300000	-
+linux/amd64	airgap	70000000	-
 linux/arm64	full	82500000	-
-linux/arm64	airgap	60900000	-
+linux/arm64	airgap	70000000	-
 linux/arm	full	84800000	-
-linux/arm	airgap	62600000	-
+linux/arm	airgap	70000000	-
 # 2026-12-07: linux/amd64 airgap raised 63,200,000 -> 66,000,000. CI measured 63,799,456 on main (the web UI is embedded in the CI build) and
 # 63,852,704 with go-sql-driver/mysql v1.11.0, so the old row was already about 600 KB short; only PRs touching go.mod run release-dry-run, which is
 # why nobody saw it. About 3% headroom. The planned BINARY-SIZE work (BACKLOG) is where this number should go back down.
@@ -41,3 +41,4 @@ linux/arm	airgap	62600000	-
 # 2026-12-29: darwin/arm64 airgap raised 61,300,000 -> 61,800,000 and linux/arm64 airgap 59,600,000 -> 60,100,000. merge_group edge-builds of #6213, #6216 and #6227 measured 61,323,202 and 59,637,920 (23 KB and 38 KB over; #6216 is the pgx v5.14.1 bump, intended dependency growth) on top of ordinary growth across several merges while edge-builds was skipped (it only runs on go.mod PRs). Not an accidental link-in. About 0.8% headroom.
 # 2026-12-29: all four airgap rows raised to the CI-measured value plus about 2% (rounded up to 100 KB): darwin/arm64 61,800,000 -> 62,600,000 (measured 61,323,394), linux/amd64 66,600,000 -> 66,000,000 (64,626,848), linux/arm64 60,100,000 -> 60,900,000 (59,637,920), linux/arm 61,500,000 -> 62,600,000 (61,341,856). Reason: the airgap rows were raised six times between 12-24 and 12-29 with about 0.8% headroom and burned it in 2-4 days each time (main grows about 114 KB/day on darwin/arm64 airgap, 0.19%/day); 26 merge_group runs failed on 12-28/29 until #6251 landed. Why only 2%: the rows must still catch one provider SDK linked into the airgap build. Local darwin/arm64 builds (server, -trimpath -ldflags "-s -w", airgap 60,331,682) grow by 1,554,624 with only Azure (-tags noaws,nogcp), 5,296,032 with only GCP (-tags noaws,noazure) and 11,894,176 with only AWS (-tags noazure,nogcp); a 10% row (about 6 MB) would let Azure and GCP through. 2% (1.2-1.3 MB) is under the smallest of them and leaves ordinary growth about 11 days at today's rate; the next raise should say what grew. The edge size claim itself is not measured yet (idle RSS on linux/arm64 is the number that matters: see the edge footprint plan).
 # 2026-12-30: linux/amd64 airgap raised 66,000,000 -> 69,300,000. Measured 66,564,256 on main with the web UI embedded (release-dry-run, job "Air-gapped profile - go test (server + core)", failed on the merge result of #6311, which changes no Go code that reaches the binary; the local build with the same flags and a populated server/webui/dist gives the identical 66,564,256). The same row measures 64,835,744 with the placeholder dist (edge-builds in ci.yml), so the 2026-12-29 value 64,626,848 was the placeholder build and release-dry-run, which embeds the real UI, sits about 1.7 MB above it: one row, two measuring environments. Row = measured x 1.04, rounded up to 100 KB (69,227,826 -> 69,300,000). Why 4% and not 2%: the previous raises kept about 0.8% and ran out in 2 to 4 days. Trade-off: in edge-builds (placeholder dist) this row now has 6.9% headroom, so it no longer trips on one provider SDK linked into the airgap build (Azure alone added 1,554,624 bytes on darwin/arm64 on 2026-12-29); it still trips on AWS or GCP alone.
+# 2027-01-01: all four airgap rows raised to 70,000,000 (Andrei's call). Local measurements on main: darwin/arm64 61,778,306, linux/amd64 65,101,984 (CI measures about 1.5 MB more with the web UI embedded, 66.6 MB on 12-30), linux/arm64 60,031,136, linux/arm 61,800,608; headroom before 0.5-4%, after about 8-14%. Why: these rows were raised ten times since 12-07 by 0.5-3 MB each for ordinary growth across merges (every one a merge-queue ejection; TestEdgeFootprint_BinarySize was 44 of 193 failed queue runs since 12-25), and the guard now also runs on the pull_request (EDGE-FOOTPRINT-PR-1). Growth seen 12-18 -> 12-29: about 0.09 MB per day on darwin/arm64, so 70 MB is roughly three months. The full rows are not changed (about 5% headroom). Not an accidental link-in.

@@ -382,3 +382,49 @@ groups:
           summary: "A Keyorix post-commit step keeps failing: {{ $labels.step }}"
           description: "Step {{ $labels.step }} runs after a commit succeeded and failed again. The primary operation was not affected, but the follow-up work (history, cleanup, bookkeeping) is being lost."
           runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixbesteffortstepfailing"
+
+  # Only series once server.admission.enabled is true; with the limit off none of these
+  # metrics has a sample and no rule below fires.
+  - name: keyorix-admission
+    rules:
+      - alert: KeyorixAdmissionRefusing
+        expr: sum by (instance, class) (rate(keyorix_admission_refused_total{class=~"normal|export"}[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Keyorix is refusing {{ $labels.class }} requests at its admission limit"
+          description: "{{ $labels.instance }} refuses {{ $value }} {{ $labels.class }} requests/s with 503 and Retry-After because its admission limit is full. That is the designed overload answer, and a refused request ran no handler, so a retry is safe. Clients that honour Retry-After recover on their own; a sustained rate means the replica is undersized or something is slow behind it."
+          runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixadmissionrefusing"
+
+      - alert: KeyorixAdmissionQueueFull
+        expr: sum by (instance) (rate(keyorix_admission_refused_total{reason="queue_full"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Keyorix admission wait queue is at its cap"
+          description: "{{ $labels.instance }} refuses requests at {{ $value }}/s without waiting because server.admission.max_waiting requests already wait for a slot. The queue is full, not just slow: new arrivals are turned away at once."
+          runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixadmissionqueuefull"
+
+      - alert: KeyorixAdmissionSaturated
+        expr: |
+          sum by (instance) (keyorix_admission_in_flight{class=~"normal|export"})
+            >=
+          max by (instance) (keyorix_admission_limit{class="normal"})
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Keyorix admission limit has been full for 15 minutes"
+          description: "{{ $labels.instance }} has worked on server.admission.max_in_flight requests at once for 15 minutes, so the limiter is the bottleneck: every new request waits for a slot or is refused."
+          runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixadmissionsaturated"
+
+      - alert: KeyorixAdmissionExemptClassRefused
+        expr: sum by (instance, class) (increase(keyorix_admission_refused_total{class!~"normal|export"}[10m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Keyorix refused a narrowing or emergency request"
+          description: "{{ $labels.instance }} counted {{ $value }} refusals of class {{ $labels.class }} in 10 minutes. Narrowing and emergency requests are never refused by the admission limit and take no slot, however full it is, so an operator can always revoke access or use break-glass on an overloaded server. This series is never written while that holds (INV-HTTP-admission-narrowing-emergency-never-refused)."
+          runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixadmissionexemptclassrefused"

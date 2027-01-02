@@ -475,6 +475,10 @@
   "type": "string"
  },
  {
+  "path": "license.bundle_dest",
+  "type": "string"
+ },
+ {
   "path": "license.deployment_id",
   "type": "string"
  },

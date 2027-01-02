@@ -1454,8 +1454,9 @@ func accountUsableFromRow(id uint, isActive bool, accountState string) bool {
 
 // RequestPasswordReset issues a password-reset link for the given email and
 // delivers it via the configured credential-delivery channel (ADR-028). The
-// recipient opens /setup#<token>, which posts it to POST /auth/setup/consume to set a new password
-// (completePasswordSetup handles the password_reset_link purpose).
+// recipient opens /setup#<token>, which posts the token to /auth/setup/describe
+// and /auth/setup/consume to set a new password (completePasswordSetup handles
+// the password_reset_link purpose).
 //
 // Always returns nil: the outcome must not reveal whether the email maps to an
 // account (enumeration-safe), so unknown addresses, suspended accounts, throttled
@@ -1475,8 +1476,10 @@ func (c *KeyorixCore) RequestPasswordReset(ctx context.Context, email string) er
 	if err != nil {
 		return nil // Don't reveal whether the email exists.
 	}
-	// Never send a reset to a deactivated or login-blocked (e.g. suspended) account:
-	// the consume refuses both, so the link could only be dead.
+	// Never send a reset to an account that cannot log in: login-blocked (e.g.
+	// suspended) or deactivated (IsActive=false, which VerifyPasswordCredentials
+	// refuses regardless of account_state). Such an account gets exactly what an
+	// unknown address gets (ACCOUNT-ORACLE-SWEEP-1).
 	if !user.IsActive || AccountLoginBlocked(user.ID, user.AccountState) {
 		return nil
 	}
