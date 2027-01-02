@@ -43,6 +43,9 @@ type CSRFProtection struct {
 	// csrfKeyringRetryAfterHang; tests shorten them.
 	loadTimeout    time.Duration
 	retryAfterHang time.Duration
+	// loadStarted, when set, runs first in the load goroutine; a test blocks in it
+	// to make the goroutine start late, as a loaded scheduler does.
+	loadStarted func()
 
 	loadMu   sync.Mutex
 	loading  *csrfRingLoad // the load in flight, nil when none
@@ -113,19 +116,25 @@ func (p *CSRFProtection) joinLoad(ctx context.Context) *csrfRingLoad {
 	if p.everHung && time.Since(p.hungAt) < p.retryPause() {
 		return nil
 	}
-	timeout := p.loadTimeoutOrDefault()
-	l := &csrfRingLoad{done: make(chan struct{}), deadline: time.Now().Add(timeout)}
+	l := &csrfRingLoad{done: make(chan struct{}), deadline: time.Now().Add(p.loadTimeoutOrDefault())}
 	p.loading = l
 	// The load outlives the request that started it (the others wait for it
 	// too), so it keeps the request's values but not its cancellation.
-	go p.load(context.WithoutCancel(ctx), l, timeout)
+	go p.load(context.WithoutCancel(ctx), l)
 	return l
 }
 
 // load reads the ring for l and publishes the result before releasing its
 // waiters.
-func (p *CSRFProtection) load(ctx context.Context, l *csrfRingLoad, timeout time.Duration) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+func (p *CSRFProtection) load(ctx context.Context, l *csrfRingLoad) {
+	if p.loadStarted != nil {
+		p.loadStarted()
+	}
+	// The deadline the waiters were given, not a fresh timeout from now: a goroutine
+	// scheduled late must not read past it, or a read released after the waiters
+	// gave up would end with its context alive, not count as a hang, and the next
+	// request would start a second read (#6466).
+	ctx, cancel := context.WithDeadline(ctx, l.deadline)
 	defer cancel()
 	// IssueCookie loads the ring after a login handler has created the session,
 	// so a panic in the storage read must not escape as a 500 that leaves a live
@@ -142,7 +151,9 @@ func (p *CSRFProtection) load(ctx context.Context, l *csrfRingLoad, timeout time
 	switch {
 	case err == nil && ring != nil:
 		p.ring.Store(ring)
-	case ctx.Err() != nil:
+	case ctx.Err() != nil || !time.Now().Before(l.deadline):
+		// The context's timer can lag the waiters' own at the same instant, so the
+		// deadline itself decides too: a read that returns past it is a hang.
 		p.hungAt, p.everHung = time.Now(), true
 	}
 	p.loading = nil

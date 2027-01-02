@@ -289,8 +289,9 @@ func (c *KeyorixCore) budgetReserve(ctx context.Context, b authBudget, key strin
 // 4*limit entries per key) and let the budget be spent again. The same holds
 // when the write lands and only the count fails: while the budget is degraded
 // the stored row is mirrored before the count, and budgetOthersSpent judges a
-// failed count on memory including mirrors and drops the refused request's
-// mirror under the same lock (unmirrorAtLimit). The fallback limit applies only
+// failed count on memory including mirrors (othersAtLimit), and the refused
+// request's release then removes its mirror with the stored row (a failed
+// release leaves both counted). The fallback limit applies only
 // there (#6331): a count that works keeps the normal limit, so one storage
 // error on any key does not hold every address to the fallback limit for the
 // window. The mirror itself is refused only when key's window is already full
@@ -362,7 +363,7 @@ func (c *KeyorixCore) budgetOthersSpent(ctx context.Context, b authBudget, key s
 	n, err := c.storage.CountRecentLoginAttempts(ctx, b.prefix+key, since)
 	if err != nil {
 		c.noteAuthBudgetFallback(ctx, b, "check", key, nil, err)
-		return f.unmirrorAtLimit(key, since, c.fallbackLimit(b), self)
+		return f.othersAtLimit(key, since, c.fallbackLimit(b), self)
 	}
 	if self&authFallbackIDBit == 0 && n > 0 {
 		n-- // self is a stored row, committed before the count
@@ -628,12 +629,12 @@ func (f *authFallbackLimiter) mirrorBelow(key string, now time.Time, window time
 	return true
 }
 
-// unmirrorAtLimit reports whether key has at least limit attempts of any kind
-// (mirrored included) at or after since besides the reservation self, and if so
-// drops self's mirror, so a refused request leaves no entry in the window. The
-// count and the drop happen under one lock. A fallback reservation self is left
-// to the caller's release.
-func (f *authFallbackLimiter) unmirrorAtLimit(key string, since time.Time, limit int, self uint) bool {
+// othersAtLimit reports whether key has at least limit attempts of any kind
+// (mirrored included) at or after since besides the reservation self. It changes
+// nothing: a refused request's mirror goes with the release of its stored row
+// (budgetReleaseStored), and stays counted with the row when that release fails
+// (#6467), the strict side.
+func (f *authFallbackLimiter) othersAtLimit(key string, since time.Time, limit int, self uint) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	el, ok := f.byKey[key]
@@ -648,13 +649,7 @@ func (f *authFallbackLimiter) unmirrorAtLimit(key string, since time.Time, limit
 			n++
 		}
 	}
-	if n < limit {
-		return false
-	}
-	if id, ok := f.byStored[self]; ok && self&authFallbackIDBit == 0 {
-		f.releaseLocked(id)
-	}
-	return true
+	return n >= limit
 }
 
 // reserveBelow is reserve, but only while key has fewer than limit unmirrored
