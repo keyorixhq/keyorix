@@ -1,1 +1,1 @@
-server	78	3	baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+server	79	3	raised 78 to measured 79 files: scheduler_sqlite_integrity.go starts the periodic SQLite integrity check job beside the other scheduler jobs; it uses the package's unexported scheduler and lock-key helpers, so it cannot be a sub-package; no file headroom
