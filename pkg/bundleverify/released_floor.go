@@ -44,3 +44,27 @@ func VerifiedReleasedAt(destDir string, reg *trust.KeyRegistry) (time.Time, bool
 	}
 	return m.ReleasedAt, true
 }
+
+// RecordedReleaseFloor returns the release-date floor the external install-state record keeps
+// for destDir (externalStateRecord.ReleaseFloor): the latest signed released_at of any import
+// committed there while that record was kept. It lives outside destDir, so a user who can
+// write destDir but not the install-state directory cannot lower it by swapping in the
+// manifest record of an older, validly signed import, which VerifiedReleasedAt alone would
+// accept (BUNDLE-DEST-ROLLBACK-1). The value is unsigned and is only ever used to RAISE a
+// floor: a forged later date refuses a licence (fail closed), never grants one. false when no
+// install-state directory is resolvable, no record exists, it cannot be read, or it carries no
+// floor (written by an older CLI).
+func RecordedReleaseFloor(destDir string) (time.Time, bool) {
+	if destDir == "" {
+		return time.Time{}, false
+	}
+	rec, _, ok, err := readExternalInstallRecord(destDir)
+	if err != nil || !ok || rec.ReleaseFloor == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, rec.ReleaseFloor)
+	if err != nil || t.IsZero() {
+		return time.Time{}, false
+	}
+	return t.UTC(), true
+}

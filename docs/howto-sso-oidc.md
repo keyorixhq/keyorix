@@ -172,7 +172,10 @@ where marked *read from code*):
    with the same text. With `auto_provision: true` the account is created on first
    sign-in (an email claim is required): the username is the part of the email before `@`
    (`carol@example.com` becomes `carol`), the role is `default_role` (default
-   `system_viewer`), and the account still owes MFA enrolment as above.
+   `system_viewer`), and the account still owes MFA enrolment as above. An administrator-tier
+   `default_role` (`super_admin`, `admin`, `system_admin`, `project_admin`, or a role with
+   the admin-bypass flag or `roles.assign`) with `auto_provision: true` stops the server
+   from starting; grant administrator roles to named accounts explicitly instead.
 5. **Account already bound to a different `sub` (or provider).** Refused with the same
    text, even if the email matches and is verified, and an audit row
    `auth.sso_bound_elsewhere_refused` and a `SECURITY:` log line are written. Someone with

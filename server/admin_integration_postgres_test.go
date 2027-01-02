@@ -217,32 +217,12 @@ server:
 	}
 
 	serverEnv := append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-pg-guard", "KEYORIX_CONFIG_PATH=./keyorix.yaml")
-	serverCmd := exec.Command(bin)
-	serverCmd.Dir = dir
-	serverCmd.Env = serverEnv
-	logFile, err := os.Create(filepath.Join(dir, "server.log"))
-	if err != nil {
-		t.Fatalf("create server log: %v", err)
-	}
-	defer logFile.Close() //nolint:errcheck
-	serverCmd.Stdout = logFile
-	serverCmd.Stderr = logFile
-	if err := serverCmd.Start(); err != nil {
-		t.Fatalf("start server: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = serverCmd.Process.Kill()
-		_, _ = serverCmd.Process.Wait()
-	})
-
-	cfg, err := adminConfigForProbe(filepath.Join(dir, "keyorix.yaml"))
-	if err != nil {
-		t.Fatalf("load config for probe: %v", err)
-	}
-	running := waitForPresence(t, cfg, 30)
-	if !running {
+	// The port the config was written with was free when it was picked; a bind
+	// failure moves it (bootRetryingBind). The server must hold the presence lock
+	// and have bound its listener before the admin command below is tried.
+	if _, bound := bootRetryingBind(t, dir, func() (string, bool) { return startGuardedServer(t, bin, dir, serverEnv) }); !bound {
 		logBytes, _ := os.ReadFile(filepath.Join(dir, "server.log"))
-		t.Fatalf("expected the server to acquire the presence lock within the deadline; server log:\n%s", logBytes)
+		t.Fatalf("expected the server to acquire the presence lock and bind its HTTP listener within the deadline; server log:\n%s", logBytes)
 	}
 
 	out, err := runAdmin(t, bin, dir, env, "migrate", "--config", "./keyorix.yaml")
@@ -330,30 +310,10 @@ server:
 
 	hook.release(t)
 
-	serverCmd2 := exec.Command(bin)
-	serverCmd2.Dir = dir
-	serverCmd2.Env = serverEnv
-	logFile, err := os.Create(filepath.Join(dir, "server-after-release.log"))
-	if err != nil {
-		t.Fatalf("create server log: %v", err)
-	}
-	defer logFile.Close() //nolint:errcheck
-	serverCmd2.Stdout = logFile
-	serverCmd2.Stderr = logFile
-	if err := serverCmd2.Start(); err != nil {
-		t.Fatalf("start server after hook release: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = serverCmd2.Process.Kill()
-		_, _ = serverCmd2.Process.Wait()
-	})
-
-	probeCfg, err := adminConfigForProbe(filepath.Join(dir, "keyorix.yaml"))
-	if err != nil {
-		t.Fatalf("load config for probe: %v", err)
-	}
-	if !waitForPresence(t, probeCfg, 15) {
-		logBytes, _ := os.ReadFile(filepath.Join(dir, "server-after-release.log"))
+	// The start after the release: presence lock held and listener bound, on a
+	// fresh port if the configured one was taken meanwhile.
+	if _, bound := bootRetryingBind(t, dir, func() (string, bool) { return startGuardedServer(t, bin, dir, serverEnv) }); !bound {
+		logBytes, _ := os.ReadFile(filepath.Join(dir, "server.log"))
 		t.Fatalf("expected the server to start successfully after the admin lock released; server log:\n%s", logBytes)
 	}
 }

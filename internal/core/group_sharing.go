@@ -85,6 +85,10 @@ func (c *KeyorixCore) ShareSecretWithGroup(ctx context.Context, req *GroupShareS
 		if createdShare, err = tx.CreateShareRecord(ctx, shareRecord); err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
+		// ADR-139: the sharer's liveness, on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, req.SharedBy); err != nil {
+			return err
+		}
 		c.logShareCreatedOn(ctx, tgt, ShareAuditEventGroupCreated, &ShareAuditContext{
 			ActorID:     req.SharedBy,
 			SecretID:    secret.ID,

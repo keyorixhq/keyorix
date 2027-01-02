@@ -88,9 +88,24 @@ func TestStartServerScript(t *testing.T) {
 		return string(b)
 	}
 
+	// runOnFreePort runs the script on a port freePort picked. freePort closes its
+	// listener before the script looks at the port, so another process can take it
+	// in between (the gap of server/child_port_retry_test.go): a refusal saying the
+	// port is "already in use" is retried on a fresh port, at most 3 runs in all.
+	runOnFreePort := func(t *testing.T, bin string, extraEnv []string) (result, string) {
+		t.Helper()
+		for attempt := 1; ; attempt++ {
+			port := freePort(t)
+			r := run(t, bin, extraEnv, "--port", port)
+			if r.code == 0 || attempt == 3 || !strings.Contains(r.stderr, "already in use") {
+				return r, port
+			}
+			t.Logf("attempt %d: port %s was taken before the script looked at it; retrying on a fresh one", attempt, port)
+		}
+	}
+
 	t.Run("starts_with_current_flags_on_loopback", func(t *testing.T) {
-		port := freePort(t)
-		r := run(t, fake, nil, "--port", port)
+		r, port := runOnFreePort(t, fake, nil)
 		if r.code != 0 {
 			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
 		}
@@ -137,7 +152,7 @@ func TestStartServerScript(t *testing.T) {
 	})
 
 	t.Run("refuses_when_binary_missing", func(t *testing.T) {
-		r := run(t, filepath.Join(t.TempDir(), "no-such-keyorix-server"), nil, "--port", freePort(t))
+		r, _ := runOnFreePort(t, filepath.Join(t.TempDir(), "no-such-keyorix-server"), nil)
 		if r.code == 0 {
 			t.Fatalf("expected a refusal, got exit 0\n%s", r.stdout)
 		}
@@ -180,14 +195,14 @@ func TestStartServerScript(t *testing.T) {
 	})
 
 	t.Run("reports_server_that_exits_early", func(t *testing.T) {
-		r := run(t, fake, []string{"FAKE_EXIT_ON_START=1"}, "--port", freePort(t))
+		r, _ := runOnFreePort(t, fake, []string{"FAKE_EXIT_ON_START=1"})
 		if r.code == 0 || !strings.Contains(r.stderr, "exited before it became healthy") {
 			t.Fatalf("exit %d, stderr:\n%s", r.code, r.stderr)
 		}
 	})
 
 	t.Run("reports_failed_init_step", func(t *testing.T) {
-		r := run(t, fake, []string{"FAKE_FAIL_STEP=migrate"}, "--port", freePort(t))
+		r, _ := runOnFreePort(t, fake, []string{"FAKE_FAIL_STEP=migrate"})
 		if r.code == 0 || !strings.Contains(r.stderr, "admin migrate") || !strings.Contains(r.stderr, "forced failure") {
 			t.Fatalf("exit %d, stderr:\n%s", r.code, r.stderr)
 		}
@@ -197,13 +212,22 @@ func TestStartServerScript(t *testing.T) {
 	})
 
 	t.Run("keeps_existing_config", func(t *testing.T) {
-		port := freePort(t)
-		dir := t.TempDir()
-		seed := "server:\n  http:\n    host: \"127.0.0.1\"\n    port: \"" + port + "\"\n"
-		if err := os.WriteFile(filepath.Join(dir, "keyorix.yaml"), []byte(seed), 0o600); err != nil {
-			t.Fatal(err)
+		var (
+			port, dir, seed string
+			r               result
+		)
+		for attempt := 1; ; attempt++ { // the retry of runOnFreePort, with the seeded config to rewrite
+			port = freePort(t)
+			dir = t.TempDir()
+			seed = "server:\n  http:\n    host: \"127.0.0.1\"\n    port: \"" + port + "\"\n"
+			if err := os.WriteFile(filepath.Join(dir, "keyorix.yaml"), []byte(seed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r = run(t, fake, nil, "--port", port, "--dir", dir)
+			if r.code == 0 || attempt == 3 || !strings.Contains(r.stderr, "already in use") {
+				break
+			}
 		}
-		r := run(t, fake, nil, "--port", port, "--dir", dir)
 		r.work = dir
 		if r.code != 0 {
 			t.Fatalf("exit %d\n%s\n%s", r.code, r.stdout, r.stderr)

@@ -105,9 +105,8 @@ func TestAdminInit_DefaultConfigPassesSecureBaselinePosture(t *testing.T) {
 
 	// The config must also boot, serve TLS with the generated certificate, and
 	// gate /metrics on the generated token.
-	port := freeTCPPort(t)
-	setConfigPort(t, filepath.Join(dir, "keyorix.yaml"), port)
-	startServerInDir(t, bin, dir, env)
+	setConfigPort(t, filepath.Join(dir, "keyorix.yaml"), freeTCPPort(t))
+	port := startServerInDir(t, bin, dir, env)
 
 	pool := x509.NewCertPool()
 	certPEM, err := os.ReadFile(filepath.Join(dir, "certs/server.crt"))
@@ -236,25 +235,41 @@ func pinFreeHTTPPort(t *testing.T, dir string) string {
 	return port
 }
 
-func startServerInDir(t *testing.T, bin, dir string, env []string) {
+// startServerInDir starts the server in dir and returns the HTTP port it is
+// configured on once it has bound. The port in the config was free when it was
+// picked; a bind failure moves the config to a fresh one and starts the server
+// again (bootRetryingBind), so callers must use the returned port. A server
+// that did not bind for another reason is left as it is for waitForHealth to
+// report with the log.
+func startServerInDir(t *testing.T, bin, dir string, env []string) string {
 	t.Helper()
-	cmd := exec.Command(bin)
-	cmd.Dir = dir
-	cmd.Env = append(append([]string(nil), env...), "KEYORIX_CONFIG_PATH=./keyorix.yaml")
-	logFile, err := os.Create(filepath.Join(dir, "server.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start server: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-		_ = logFile.Close()
+	port, _ := bootRetryingBind(t, dir, func() (string, bool) {
+		logPath := filepath.Join(dir, "server.log")
+		logFile, err := os.Create(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(bin)
+		cmd.Dir = dir
+		cmd.Env = append(append([]string(nil), env...), "KEYORIX_CONFIG_PATH=./keyorix.yaml")
+		cmd.Stdout = logFile
+		cmd.Stderr = logFile
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start server: %v", err)
+		}
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+			_ = logFile.Close()
+		})
+		log, ok := awaitBound(logPath, 0, nil, childBindWait)
+		if !ok && logShowsBindFailure(log) {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
+		return log, ok
 	})
+	return port
 }
 
 func waitForHealth(t *testing.T, client *http.Client, url, dir string) {

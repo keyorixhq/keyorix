@@ -244,7 +244,7 @@ func (c *KeyorixCore) logUserCreatedOn(ctx context.Context, tgt auditTarget, act
 // writes user.created inside the create's transaction (AUDIT-TX-2); the
 // remaining callers (self-service invite consumption) call LogUserCreated.
 func (c *KeyorixCore) CreateUser(ctx context.Context, req *CreateUserRequest) (*models.User, error) {
-	return c.createUser(ctx, req, nil)
+	return c.createUser(ctx, req, nil, 0)
 }
 
 // CreateUserAudited is CreateUser for a caller that knows the creating actor:
@@ -268,7 +268,7 @@ func (c *KeyorixCore) CreateUserAudited(ctx context.Context, req *CreateUserRequ
 	if err := c.requireBaselineRoleGrantAuthority(ctx, actorID, actorIsMachine); err != nil {
 		return nil, err
 	}
-	return c.createUser(ctx, req, &actorID)
+	return c.createUser(ctx, req, &actorID, humanActorID(actorID, actorIsMachine))
 }
 
 // requireBaselineRoleGrantAuthority refuses an actor that does not hold every
@@ -295,8 +295,10 @@ func (c *KeyorixCore) requireBaselineRoleGrantAuthority(ctx context.Context, act
 
 // createUser is CreateUser's body. auditActor nil writes no audit row (the
 // caller audits separately); non-nil writes user.created inside the create's
-// transaction and fails closed if it cannot.
-func (c *KeyorixCore) createUser(ctx context.Context, req *CreateUserRequest, auditActor *uint) (*models.User, error) {
+// transaction and fails closed if it cannot. liveActor, when non-zero, is the
+// human actor whose liveness is checked again inside the transaction (ADR-139,
+// actorActiveFence).
+func (c *KeyorixCore) createUser(ctx context.Context, req *CreateUserRequest, auditActor *uint, liveActor uint) (*models.User, error) {
 	user, hash, err := c.buildUserForCreate(ctx, req)
 	if err != nil {
 		return nil, err
@@ -320,6 +322,9 @@ func (c *KeyorixCore) createUser(ctx context.Context, req *CreateUserRequest, au
 	var createdUser *models.User
 	wantActive := user.IsActive // before the create: GORM back-fills the column default
 	createTx := func(tx storage.Storage, tgt auditTarget) error {
+		if err := requireActorActiveInTx(ctx, tx, liveActor); err != nil {
+			return err
+		}
 		var txErr error
 		createdUser, txErr = tx.CreateUser(ctx, user, req.Password)
 		if txErr != nil {
@@ -566,6 +571,10 @@ func (c *KeyorixCore) CreateUserWithAssignments(ctx context.Context, req *Create
 	var created *models.User
 	wantActive := user.IsActive // before the create: GORM back-fills the column default
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorIsMachine)); err != nil {
+			return err
+		}
 		var err error
 		if created, err = tx.CreateUserWithRoleGrants(ctx, user, grants); err != nil {
 			// #117: same race/translation as CreateUser above — see its comment.
@@ -1437,6 +1446,14 @@ func (c *KeyorixCore) RestoreUser(ctx context.Context, actorID, id uint) error {
 	var user *models.User
 	var swept reactivationSweep
 	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// ADR-139: an actor restoring another account must still be active, on its
+		// locked row (actorActiveFence). The target's row is not locked first: the
+		// actor's lock never waits on it, and the restore's own UPDATE follows.
+		if actorID != id {
+			if aerr := requireActorActiveInTx(ctx, tx, actorID); aerr != nil {
+				return aerr
+			}
+		}
 		if terr := tx.RestoreUser(ctx, id); terr != nil {
 			return terr
 		}

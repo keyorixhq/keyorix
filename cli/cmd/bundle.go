@@ -89,8 +89,9 @@ var bundleImportCmd = &cobra.Command{
 
 Import is a commercial feature: the license passed with --license must grant it. The
 license is judged by this host's clock, but never at a time earlier than the build date of
-this CLI or the release date of the last verified import recorded in --dest: a clock set
-back below either is judged at it, with a WARNING. This command reads no recorded server
+this CLI or the release date of the last verified import recorded in --dest (or kept for
+--dest in the install-state record outside it): a clock set back below either is judged at it,
+with a WARNING. This command reads no recorded server
 time, so a clock set back by less than that is not detected.
 
 The grace period after the license's end date is the server's: pass the server's config file
@@ -329,9 +330,12 @@ func requireAirgapUpdates(reg *trust.KeyRegistry) error {
 
 // bundleLicenseFloor is the time the licence is never judged below (FABLE-INFOSEC-LICENSE-1
 // F3, SUPPLY-1 F5): the later of this CLI's build date and the signed released_at of the
-// last import recorded in --dest, when that record still verifies against reg. Neither is
-// stored where a restored backup or an edited database row could lower it. The bundle being
-// imported is not used: the licence is checked before it is verified.
+// last import recorded in --dest, when that record still verifies against reg, or the latest
+// release date the install-state record outside --dest kept for it (bundleverify.
+// RecordedReleaseFloor), whichever is latest. None is stored where a restored backup or an
+// edited database row could lower it, and a user who can write --dest but not the install-state
+// directory cannot lower it by swapping in an older signed record. The bundle being imported is
+// not used: the licence is checked before it is verified.
 //
 // The floor is raised on reg too (LICENSE-TAILS-1), so the validity end of the licence key and
 // of the update key that verifies the bundle afterwards is judged at it.
@@ -339,6 +343,11 @@ func bundleLicenseFloor(reg *trust.KeyRegistry) (time.Time, string) {
 	floor, source := bundleBuildFloor(), "the build date of this CLI"
 	if released, ok := bundleverify.VerifiedReleasedAt(bundleImportDest, reg); ok && released.After(floor) {
 		floor, source = released.UTC(), "the release date of the last verified import in --dest"
+	}
+	// The install-state record outside --dest keeps the latest release date imported there, so
+	// swapping an older signed record into --dest cannot lower the floor (BUNDLE-DEST-ROLLBACK-1).
+	if recorded, ok := bundleverify.RecordedReleaseFloor(bundleImportDest); ok && recorded.After(floor) {
+		floor, source = recorded, "the release date recorded outside --dest for its latest import"
 	}
 	reg.RaiseTimeFloor(floor)
 	return floor, source
