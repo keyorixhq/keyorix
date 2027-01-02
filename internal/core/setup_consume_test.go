@@ -80,7 +80,7 @@ func TestCompleteSetup(t *testing.T) {
 		ms := new(MockStorage)
 		c := NewKeyorixCore(ms)
 		anyAudit(ms)
-		user := &models.User{ID: uid, Username: "dana", AccountState: AccountPendingFirstLogin}
+		user := &models.User{ID: uid, Username: "dana", IsActive: true, AccountState: AccountPendingFirstLogin}
 		ms.On("GetSetupTokenByHash", ctx, hash).Return(activeAccountSetup(c), nil)
 		ms.On("GetSetupTokenByID", ctx, uint(2)).Return(activeAccountSetup(c), nil) // commit 1 re-reads the link (#4718 split)
 		ms.On("GetUser", ctx, uid).Return(user, nil)
@@ -118,7 +118,7 @@ func TestCompleteSetup(t *testing.T) {
 		ms := new(MockStorage)
 		c := NewKeyorixCore(ms)
 		anyAudit(ms)
-		user := &models.User{ID: uid, Username: "dana", AccountState: AccountPendingFirstLogin, MFAEnabled: true}
+		user := &models.User{ID: uid, Username: "dana", IsActive: true, AccountState: AccountPendingFirstLogin, MFAEnabled: true}
 		ms.On("GetSetupTokenByHash", ctx, hash).Return(activeAccountSetup(c), nil)
 		ms.On("GetSetupTokenByID", ctx, uint(2)).Return(activeAccountSetup(c), nil) // commit 1 re-reads the link (#4718 split)
 		ms.On("GetUser", ctx, uid).Return(user, nil)
@@ -151,7 +151,7 @@ func TestCompleteSetup(t *testing.T) {
 		ms := new(MockStorage)
 		c := NewKeyorixCore(ms)
 		anyAudit(ms)
-		user := &models.User{ID: uid, Username: "dana", AccountState: AccountPendingFirstLogin, WebAuthnEnabled: true}
+		user := &models.User{ID: uid, Username: "dana", IsActive: true, AccountState: AccountPendingFirstLogin, WebAuthnEnabled: true}
 		ms.On("GetSetupTokenByHash", ctx, hash).Return(activeAccountSetup(c), nil)
 		ms.On("GetSetupTokenByID", ctx, uint(2)).Return(activeAccountSetup(c), nil) // commit 1 re-reads the link (#4718 split)
 		ms.On("GetUser", ctx, uid).Return(user, nil)
@@ -176,7 +176,7 @@ func TestCompleteSetup(t *testing.T) {
 		ms := new(MockStorage)
 		c := NewKeyorixCore(ms)
 		anyAudit(ms)
-		user := &models.User{ID: uid, Username: "dana", AccountState: AccountActive, ExternalID: "okta|123"}
+		user := &models.User{ID: uid, Username: "dana", IsActive: true, AccountState: AccountActive, ExternalID: "okta|123"}
 		ms.On("GetSetupTokenByHash", ctx, hash).Return(activeAccountSetup(c), nil)
 		ms.On("GetUser", ctx, uid).Return(user, nil)
 
@@ -191,7 +191,7 @@ func TestCompleteSetup(t *testing.T) {
 	t.Run("a weak password is rejected WITHOUT consuming the token", func(t *testing.T) {
 		ms := new(MockStorage)
 		c := NewKeyorixCore(ms)
-		user := &models.User{ID: uid, Username: "dana", AccountState: AccountPendingFirstLogin}
+		user := &models.User{ID: uid, Username: "dana", IsActive: true, AccountState: AccountPendingFirstLogin}
 		ms.On("GetSetupTokenByHash", ctx, hash).Return(activeAccountSetup(c), nil)
 		ms.On("GetUser", ctx, uid).Return(user, nil)
 		ms.On("RecentPasswordHashes", ctx, uid, 5).Return([]string{}, nil)

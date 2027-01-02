@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	corestorage "github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 	"github.com/keyorixhq/keyorix/server/middleware"
 )
 
@@ -40,11 +41,17 @@ func (h *CatalogHandler) ListProjectMemberships(w http.ResponseWriter, r *http.R
 			return
 		}
 		// StaleInvites is install-wide; narrow to this project for the endpoint.
-		stale := make([]any, 0, len(all))
+		inProject := make([]*models.ProjectMembership, 0, len(all))
 		for _, m := range all {
 			if m.ProjectID == uint(id) {
-				stale = append(stale, m)
+				inProject = append(inProject, m)
 			}
+		}
+		stale, err := h.membershipListItems(r, uint(id), inProject)
+		if err != nil {
+			log.Printf("Error resolving member emails for project %d: %v", id, err)
+			sendError(w, "Error", clientSafe(err), http.StatusInternalServerError, nil)
+			return
 		}
 		sendSuccess(w, map[string]any{"memberships": stale}, "")
 		return
@@ -55,7 +62,56 @@ func (h *CatalogHandler) ListProjectMemberships(w http.ResponseWriter, r *http.R
 		sendError(w, "Error", clientSafe(err), http.StatusInternalServerError, nil)
 		return
 	}
-	sendSuccess(w, map[string]any{"memberships": memberships}, "")
+	items, err := h.membershipListItems(r, uint(id), memberships)
+	if err != nil {
+		log.Printf("Error resolving member emails for project %d: %v", id, err)
+		sendError(w, "Error", clientSafe(err), http.StatusInternalServerError, nil)
+		return
+	}
+	sendSuccess(w, map[string]any{"memberships": items}, "")
+}
+
+// membershipListItem is one row of the memberships list: the model's own fields
+// unchanged (bare Go names, no json tags) plus two additive snake_case fields.
+// MembershipState repeats State under the name the CLI and docs use; UserEmail is
+// present only when the caller holds users.read at the project (see
+// core.ProjectListUserEmails) and is omitted, not an error, otherwise.
+type membershipListItem struct {
+	*models.ProjectMembership
+	MembershipState string `json:"membership_state"`
+	UserEmail       string `json:"user_email,omitempty"`
+}
+
+// membershipListItems annotates memberships with the additive fields, resolving
+// every email with one batched lookup.
+func (h *CatalogHandler) membershipListItems(r *http.Request, projectID uint, ms []*models.ProjectMembership) ([]membershipListItem, error) {
+	ids := make([]uint, 0, len(ms))
+	for _, m := range ms {
+		ids = append(ids, m.UserID)
+	}
+	actorType, principalID := listCallerPrincipal(r)
+	emails, err := h.coreService.ProjectListUserEmails(r.Context(), actorType, principalID, projectID, ids)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]membershipListItem, 0, len(ms))
+	for _, m := range ms {
+		items = append(items, membershipListItem{ProjectMembership: m, MembershipState: m.State, UserEmail: emails[m.UserID]})
+	}
+	return items, nil
+}
+
+// listCallerPrincipal returns the request's principal for a users.read decision:
+// the machine identity id for a machine caller, the user id otherwise, and id 0
+// when the request carries no identity.
+func listCallerPrincipal(r *http.Request) (string, uint) {
+	if isMachineActor(r) {
+		return core.ActorTypeMachine, machineID(r)
+	}
+	if u := middleware.GetUserFromContext(r.Context()); u != nil {
+		return core.ActorTypeUser, u.UserID
+	}
+	return core.ActorTypeUser, 0
 }
 
 // InviteMember handles POST /api/v1/projects/{id}/memberships.

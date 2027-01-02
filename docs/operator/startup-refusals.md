@@ -239,6 +239,7 @@ warning in the log: the server starts without that provider.
 | `both metrics_token and metrics_token_file are set` | set exactly one |
 | `autocert is enabled but no domains are specified` | `tls.auto_cert` needs `domains` |
 | `connector(s) missing required "scope"` | every Connect connector needs `scope: project` or `platform` (ADR-082) |
+| `is an administrator-tier role and auto_provision is on` | an enabled `sso.providers[]` entry with `auto_provision: true` has an administrator-tier `default_role` (a canonical administrator name, or at start-up a custom role with the admin-bypass flag or `roles.assign`), so every account it created would be an administrator; set `default_role` to a non-administrator role such as `system_viewer` or set `auto_provision: false`, and grant administrator roles to named accounts explicitly (#6526). Checked by booting the real binary: `TestBoot_SSODefaultRoleAdminTier_RefusesToStart` (`server/wire_sso_default_role_boot_test.go`) |
 | `cross-seam audience collision` | an SSO `client_id` is also a machine-federation audience; use distinct ones |
 | `provider name(s) contain ':'` | an `sso.providers[].name` contains `:` (it separates provider and subject in an SSO account binding); rename the provider and the `/auth/sso/<name>/` path in its `redirect_url` / `acs_url`. Checked by booting the real binary: `TestBoot_SSOProviderNameWithColon_RefusesToStart` (`server/wire_sso_provider_name_test.go`) |
 | `webauthn is enabled but rp_id is not set` | WebAuthn needs `rp_id` and `rp_origins` |

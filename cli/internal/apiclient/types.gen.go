@@ -148,6 +148,14 @@ const (
 	ProjectInvitationStateRevoked  ProjectInvitationState = "revoked"
 )
 
+// Defines values for ProjectInvitationMembershipState.
+const (
+	ProjectInvitationMembershipStateAccepted ProjectInvitationMembershipState = "accepted"
+	ProjectInvitationMembershipStateExpired  ProjectInvitationMembershipState = "expired"
+	ProjectInvitationMembershipStatePending  ProjectInvitationMembershipState = "pending"
+	ProjectInvitationMembershipStateRevoked  ProjectInvitationMembershipState = "revoked"
+)
+
 // Defines values for ProvisionSetupResultChannel.
 const (
 	Log       ProvisionSetupResultChannel = "log"
@@ -267,7 +275,7 @@ const (
 
 // Defines values for ListMFAResetRequestsParamsStatus.
 const (
-	Pending ListMFAResetRequestsParamsStatus = "pending"
+	ListMFAResetRequestsParamsStatusPending ListMFAResetRequestsParamsStatus = "pending"
 )
 
 // Defines values for RequestMFAResetJSONBodyVerifiedBy.
@@ -1180,10 +1188,19 @@ type ProjectInvitation struct {
 	Role                       *string                 `json:"Role,omitempty"`
 	State                      *ProjectInvitationState `json:"State,omitempty"`
 	SystemRole                 *string                 `json:"SystemRole,omitempty"`
+
+	// InviteeEmail Same value as Email.
+	InviteeEmail *string `json:"invitee_email,omitempty"`
+
+	// MembershipState Same value as State (a pending invitation past its TTL is listed as expired). Added so list clients read one field name on invitations and memberships.
+	MembershipState *ProjectInvitationMembershipState `json:"membership_state,omitempty"`
 }
 
 // ProjectInvitationState defines model for ProjectInvitation.State.
 type ProjectInvitationState string
+
+// ProjectInvitationMembershipState Same value as State (a pending invitation past its TTL is listed as expired). Added so list clients read one field name on invitations and memberships.
+type ProjectInvitationMembershipState string
 
 // ProjectUsageStat One project's row in a usage report, aggregating metrics over the reporting window.
 type ProjectUsageStat struct {
