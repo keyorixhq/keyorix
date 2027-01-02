@@ -77,6 +77,11 @@ CLUSTER_NAME="${KEYORIX_K8S_E2E_CLUSTER:-keyorix-k8s-e2e}"
 KEEP_CLUSTER="${KEYORIX_K8S_E2E_KEEP_CLUSTER:-1}"
 IMAGE_TAG="${KEYORIX_K8S_E2E_IMAGE_TAG:-k8s-e2e}"
 ONLY="${KEYORIX_K8S_E2E_ONLY:-}"
+# A typo in ONLY must fail here, before the cluster is created or the kube context switched.
+case "$ONLY" in
+    ""|j6|j7) ;;
+    *) fail "KEYORIX_K8S_E2E_ONLY='$ONLY' is not a journey that can run alone (use j6, j7 or leave it empty)" ;;
+esac
 NS_PREFIX="kxe2e"
 WORK_DIR="$(mktemp -d)"
 PORT_FORWARD_PIDS=()
@@ -107,11 +112,6 @@ else
     kind create cluster --name "$CLUSTER_NAME" --wait 120s
 fi
 kubectl config use-context "kind-${CLUSTER_NAME}" >/dev/null
-
-case "$ONLY" in
-    ""|j6|j7) ;;
-    *) fail "KEYORIX_K8S_E2E_ONLY='$ONLY' is not a journey that can run alone (use j6, j7 or leave it empty)" ;;
-esac
 
 if [ "$ONLY" = "j6" ] || [ "$ONLY" = "j7" ]; then
     log "Building images (tag :$IMAGE_TAG) -- server, web (KEYORIX_K8S_E2E_ONLY=$ONLY)"
@@ -667,7 +667,8 @@ log "J5: ESO webhook sync OK"
 # five releases while it does.
 log "J7: removing the J1-J6 namespaces to free the cluster"
 for ns in "${NS_PREFIX}-j6" "${NS_PREFIX}-j1" "${NS_PREFIX}-j2" "${NS_PREFIX}-j3" "${NS_PREFIX}-j3-target" "${NS_PREFIX}-j4" "${NS_PREFIX}-j5" "${NS_PREFIX}-j5-target" "${NS_PREFIX}-eso"; do
-    kubectl delete namespace "$ns" --wait=true --ignore-not-found >/dev/null 2>&1 || true
+    kubectl delete namespace "$ns" --wait=true --timeout=180s --ignore-not-found >/dev/null \
+        || log "J7: namespace $ns not removed (continuing)"
 done
 j7_run
 
