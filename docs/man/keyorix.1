@@ -2808,6 +2808,69 @@ Flags:
 .TP
 \fB\-o\fR, \fB\-\-output\fR \fIstring\fR
 Output format: table, json or yaml (default table)
+.SS keyorix project membership
+List and advance project memberships (onboarding)
+.PP
+Inspect and advance the onboarding of project members.
+.PP
+A membership walks invited \-> identity_verified \-> provisioned \-> active; the project role is granted when it becomes active. With membership.validation_mode: allowlist an invitee who has accepted stays "invited" until a project admin advances it. Needs roles.assign on the project (project_admin has it).
+.PP
+Usage: \fBkeyorix project membership [command]\fR
+.SS keyorix project membership advance
+Advance a membership to its next onboarding state
+.PP
+Advance a project membership: verify (invited \-> identity_verified), provision (\-> provisioned) or activate (\-> active, which grants the project role).
+.PP
+Name the membership by its id (the positional argument, see "project membership list") or by \-\-user (an email address or user id). \-\-to names the action; by default exactly one transition is made, and the server refuses a skipped step (for example activate on an "invited" membership). With \-\-through, \-\-to activate also performs the earlier steps that are still missing, one request each.
+.PP
+Usage: \fBkeyorix project membership advance <project> [membership\-id] [flags]\fR
+.PP
+Examples:
+.PP
+.nf
+keyorix project membership advance payments 7 \-\-to verify
+keyorix project membership advance payments \-\-user bob@example.com \-\-to activate \-\-through
+.fi
+.PP
+Flags:
+.TP
+\fB\-o\fR, \fB\-\-output\fR \fIstring\fR
+Output format: table, json or yaml (default table)
+.TP
+\fB\-\-through\fR
+Also run the earlier steps that are still missing, up to \-\-to
+.TP
+\fB\-\-to\fR \fIstring\fR
+Action to perform: verify, provision or activate (required)
+.TP
+\fB\-\-user\fR \fIstring\fR
+Select the membership by user email or id instead of a membership id
+.SS keyorix project membership list
+List a project's memberships
+.PP
+List a project's memberships: membership id, user id, state, role.
+.PP
+<project> is a project name or numeric ID. \-\-state keeps one state (invited, identity_verified, provisioned, active, revoked). \-\-stale keeps only memberships that have been invited for more than 7 days without being activated (the server's stale\-invite view).
+.PP
+Usage: \fBkeyorix project membership list <project> [flags]\fR
+.PP
+Examples:
+.PP
+.nf
+keyorix project membership list payments
+keyorix project membership list payments \-\-state invited \-o json
+.fi
+.PP
+Flags:
+.TP
+\fB\-o\fR, \fB\-\-output\fR \fIstring\fR
+Output format: table, json or yaml (default table)
+.TP
+\fB\-\-stale\fR
+Only memberships invited more than 7 days ago and not yet activated
+.TP
+\fB\-\-state\fR \fIstring\fR
+Only memberships in this state: invited, identity_verified, provisioned, active or revoked
 .SS keyorix project resume\-secrets
 Resume every suspended secret in a project \-\- restore value reads
 .PP

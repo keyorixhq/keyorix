@@ -508,6 +508,11 @@ enforce-touched-guards-selftest:
 .PHONY: stress-changed-tests
 stress-changed-tests:
 	python3 scripts/ci/stress-changed-tests.py --base origin/main --run --race
+# Estimated cost of a CI test leg from recorded per-package timings (report only), e.g.
+#   make ci-leg-cost LEG=root-4 ARGS="--move internal/tamperbind"
+.PHONY: ci-leg-cost
+ci-leg-cost:
+	python3 scripts/ci/leg-cost.py --leg $(or $(LEG),root-4) $(ARGS)
 # --- docs ---
 # docs-cli-check: every fenced `keyorix` / `keyorix-server` command line in the docs must name
 # a command and flags the built binaries accept (scripts/docs/check-cli-flags.sh; placeholders

@@ -1,0 +1,2 @@
+### Internal
+- **Four open code-scanning alerts fixed in code.** `scripts/ci/depadvisories` now admits only GitHub owner/repository names before it puts a module's repository into the path of its token-carrying API request (a proxy origin with `..`, `.`, `?`, `#` or `%` in it is an error instead of another API path); the fuzzworld Postgres snapshot passes its schema name to `CREATE SCHEMA`/`DROP SCHEMA` as a gorm identifier placeholder instead of concatenated text; the pre-pilot `kxbench` load client draws its load pattern from `crypto/rand`.

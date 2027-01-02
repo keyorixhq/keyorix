@@ -6966,7 +6966,7 @@ func (w *FaultyStorage) PrunePasswordHistory(ctx context.Context, userID uint, k
 	return w.real.PrunePasswordHistory(ctx, userID, keep)
 }
 
-func (w *FaultyStorage) PruneSecretVersions(ctx context.Context, secretID uint, keep int) (int64, error) {
+func (w *FaultyStorage) PruneSecretVersions(ctx context.Context, secretID uint, keep int) (int64, int, error) {
 	fire, kind, injected := w.check("PruneSecretVersions")
 	if fire {
 		switch kind {
@@ -6974,11 +6974,12 @@ func (w *FaultyStorage) PruneSecretVersions(ctx context.Context, secretID uint, 
 			panic(injected)
 		case KindError:
 			var zero1 int64
-			return zero1, injected
+			var zero2 int
+			return zero1, zero2, injected
 		case KindEffectThenError:
-			rv1, _ := w.real.PruneSecretVersions(ctx, secretID, keep)
+			rv1, rv2, _ := w.real.PruneSecretVersions(ctx, secretID, keep)
 			w.afterEffect()
-			return rv1, injected
+			return rv1, rv2, injected
 		}
 	}
 	return w.real.PruneSecretVersions(ctx, secretID, keep)

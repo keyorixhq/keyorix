@@ -77,13 +77,6 @@ func (r *Registry) KnownOpen(harness, state, reason string) {
 	r.mu.Unlock()
 }
 
-// Count is the number of visits to state so far.
-func (r *Registry) Count(state string) int64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.counts[state]
-}
-
 // Report writes the reach count of every declared state and every other
 // state that was reached, and returns the declared states with a zero count
 // as "harness: state". Output order is stable.
@@ -193,9 +186,6 @@ func Declare(harness string, states ...string) { std.Declare(harness, states...)
 
 // KnownOpen registers a declared state the corpus is known not to reach.
 func KnownOpen(harness, state, reason string) { std.KnownOpen(harness, state, reason) }
-
-// Count is the process-wide count of state.
-func Count(state string) int64 { return std.Count(state) }
 
 // Run is for a package's TestMain: os.Exit(reachcheck.Run(m.Run)). It runs the
 // tests, prints the counts to stderr and, in a plain unfiltered test run,

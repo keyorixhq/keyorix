@@ -82,7 +82,7 @@ type lawSlot struct {
 }
 
 type lawSystem struct {
-	t       testing.TB
+	t       fuzzFataler
 	w       *apiFuzzWorld
 	bug     lawBug
 	slots   [lawSlots]lawSlot
@@ -90,7 +90,7 @@ type lawSystem struct {
 	hasLast bool
 }
 
-func newLawSystem(t testing.TB, w *apiFuzzWorld, bug lawBug) *lawSystem {
+func newLawSystem(t fuzzFataler, w *apiFuzzWorld, bug lawBug) *lawSystem {
 	return &lawSystem{t: t, w: w, bug: bug}
 }
 
@@ -111,12 +111,17 @@ func (s *lawSystem) system() laws.System {
 // reset restores the logical baseline: no fuzz-principal grants, no law secrets.
 func (s *lawSystem) reset() {
 	w := s.w
-	w.db.Exec("DELETE FROM user_roles WHERE user_id IN (?,?,?)",
-		w.principals[0].id, w.principals[1].id, w.principals[2].id)
+	// A reset that did not happen would run both sides of a law from a state the
+	// law does not assume; end the run as invalid instead of comparing them.
+	resetFuzzGrants(s.t, w.db, w.principals[0].id, w.principals[1].id, w.principals[2].id)
 	for i := range s.slots {
 		for _, o := range s.slots[i].objects {
-			w.db.Exec("DELETE FROM secret_versions WHERE secret_node_id = ?", o.sid)
-			w.db.Exec("DELETE FROM secret_nodes WHERE id = ?", o.sid)
+			if err := w.db.Exec("DELETE FROM secret_versions WHERE secret_node_id = ?", o.sid).Error; err != nil {
+				s.t.Fatalf("INVALID RUN: reset: deleting the versions of secret %d: %v", o.sid, err)
+			}
+			if err := w.db.Exec("DELETE FROM secret_nodes WHERE id = ?", o.sid).Error; err != nil {
+				s.t.Fatalf("INVALID RUN: reset: deleting secret %d: %v", o.sid, err)
+			}
 		}
 		s.slots[i] = lawSlot{}
 	}

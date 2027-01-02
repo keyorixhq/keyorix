@@ -115,7 +115,7 @@ func (c *KeyorixCore) pruneVersionsOverLimitTx(ctx context.Context, tx storage.S
 		}
 		return err
 	}
-	removed, err := tx.PruneSecretVersions(ctx, secret.ID, keep)
+	removed, _, err := tx.PruneSecretVersions(ctx, secret.ID, keep)
 	if err != nil || removed == 0 {
 		return err
 	}

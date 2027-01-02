@@ -123,6 +123,39 @@ func buildReleaseServer(t *testing.T, platform, profile string) (string, int64) 
 	return out, st.Size()
 }
 
+// webUIDistBytes is the total size of the files under server/webui/dist, the one
+// input of the binary size that is not the Go source: the repo commits a
+// placeholder page, release-dry-run embeds the built UI. It is reported next to
+// the measured size so a row crossed by the dist and a row crossed by code growth
+// can be told apart from the log alone.
+func webUIDistBytes(t *testing.T) int64 {
+	t.Helper()
+	// Recursive ReadDir rather than a tree walk: this scans one directory, not
+	// the repository root, and scripts/ci/guardinputs reads a walk next to the
+	// repo-root helper as "reads every tracked file".
+	var sum func(dir string) int64
+	sum = func(dir string) int64 {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("measuring server/webui/dist: %v", err)
+		}
+		var total int64
+		for _, e := range entries {
+			if e.IsDir() {
+				total += sum(filepath.Join(dir, e.Name()))
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				t.Fatalf("measuring server/webui/dist: %v", err)
+			}
+			total += info.Size()
+		}
+		return total
+	}
+	return sum(filepath.Join(findServerRepoRoot(t), "server", "webui", "dist"))
+}
+
 func TestEdgeFootprint_BinarySize(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the server")
@@ -145,10 +178,11 @@ func TestEdgeFootprint_BinarySize(t *testing.T) {
 				if !has || b.maxBinary == 0 {
 					t.Fatalf("no binary-size budget for %s %s in scripts/edge/footprint-budget.tsv (measured %d bytes): add a row ~20%% above the measured value", platform, profile, size)
 				}
-				t.Logf("binary %s %s: %d bytes (budget %d)", platform, profile, size, b.maxBinary)
+				dist := webUIDistBytes(t)
+				t.Logf("binary %s %s: %d bytes (budget %d), embedded web UI dist: %d bytes", platform, profile, size, b.maxBinary, dist)
 				if size > b.maxBinary {
-					t.Errorf("%s %s binary is %d bytes, over the budget of %d. If the growth is intended, raise the row in scripts/edge/footprint-budget.tsv in the same PR and say why; otherwise find what linked in",
-						platform, profile, size, b.maxBinary)
+					t.Errorf("%s %s binary is %d bytes, over the budget of %d (embedded web UI dist: %d bytes; the committed placeholder is about 1 KB, a built UI adds about 1.7 MB, so the same commit measures differently with and without it). If the growth is intended, raise the row in scripts/edge/footprint-budget.tsv in the same PR and say why; otherwise find what linked in",
+						platform, profile, size, b.maxBinary, dist)
 				}
 			})
 		}

@@ -51,8 +51,18 @@ export const SetupForm: React.FC<SetupFormProps> = ({ onSubmit, isLoading = fals
         </button>
     );
 
+    // onSubmit rejects after the parent has put the server message into `error`; react-hook-form's
+    // handleSubmit would re-throw it as an unhandled promise rejection, so it ends here.
+    const submit = handleSubmit(async (data) => {
+        try {
+            await onSubmit(data.password);
+        } catch {
+            // Shown through the `error` prop.
+        }
+    });
+
     return (
-        <form onSubmit={handleSubmit((data) => onSubmit(data.password))} className="space-y-6" noValidate>
+        <form onSubmit={submit} className="space-y-6" noValidate>
             <Input
                 label="New password"
                 type={showPassword ? 'text' : 'password'}

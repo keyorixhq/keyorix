@@ -185,12 +185,6 @@ func (s *Source) acceptTOS(tosURL string) bool {
 	return true
 }
 
-// Domains are the names the source obtains certificates for.
-func (s *Source) Domains() []string { return slices.Clone(s.domains) }
-
-// DirectoryHost names the ACME directory (never the full URL).
-func (s *Source) DirectoryHost() string { return s.dirHost }
-
 // Challenge is the challenge type the CA is expected to validate.
 func (s *Source) Challenge() string { return s.challenge }
 

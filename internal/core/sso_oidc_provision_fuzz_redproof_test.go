@@ -177,8 +177,8 @@ func TestSSOProvOracle_RedProof(t *testing.T) {
 		}
 	}
 
-	// A refusal that still wrote: the claim before the login gate is allowed (main
-	// behaviour), anything else is not.
+	// A refusal that still wrote: a claim of an account that may sign in, refused
+	// later, is allowed; a claim of one that may not is not (SSO-SUSPENDED-LINK-1).
 	refused := ssoProvLinkObs()
 	refused.sessions, refused.sessionUser = 0, 0
 	if msg := ssoProvVerdict(ssoProvLinkIn(), refused); msg != "" {
@@ -187,6 +187,9 @@ func TestSSOProvOracle_RedProof(t *testing.T) {
 	for name, mut := range map[string]func(*ssoProvIn){
 		"claim with an unverified email on a refused login": func(in *ssoProvIn) { in.verSel = 0 },
 		"claim from an expired state on a refused login":    func(in *ssoProvIn) { in.rowExp = -1 },
+		"claim of a suspended account on a refused login":   func(in *ssoProvIn) { in.victimSt = AccountSuspended },
+		"claim of an inactive account on a refused login":   func(in *ssoProvIn) { in.victimLive = false },
+		"claim of a blank-state account on a refused login": func(in *ssoProvIn) { in.victimSt = "" },
 	} {
 		in := ssoProvLinkIn()
 		mut(&in)
@@ -236,8 +239,9 @@ func TestSSOProvSeeds_Behaviour(t *testing.T) {
 		"number is not verified":                          {link, func(in *ssoProvIn) { in.verSel = 5 }, want{}},
 		"bound to another provider":                       {link, func(in *ssoProvIn) { in.victimExt = "sso:other:v" }, want{}},
 		"bare scim id, verified":                          {link, func(in *ssoProvIn) { in.victimExt = "scim-ext-1" }, want{user: ssoProvVictimID, claims: 1}}, // INFOSEC-SSO-BINDING-1: was claims 0 (no claim over a SCIM id); the owner columns bind and the SCIM id stays,
-		"suspended, claimed then refused":                 {link, func(in *ssoProvIn) { in.victimSt = AccountSuspended }, want{claims: 1}},
-		"inactive, claimed then refused":                  {link, func(in *ssoProvIn) { in.victimLive = false }, want{claims: 1}},
+		"suspended, refused unclaimed":                    {link, func(in *ssoProvIn) { in.victimSt = AccountSuspended }, want{}},                              // SSO-SUSPENDED-LINK-1: was claims 1 (claimed, then refused)
+		"inactive, refused unclaimed":                     {link, func(in *ssoProvIn) { in.victimLive = false }, want{}},
+		"deprovisioned, refused unclaimed":                {link, func(in *ssoProvIn) { in.victimSt = AccountDeprovisioned }, want{}},
 		"pending first login":                             {link, func(in *ssoProvIn) { in.victimSt = AccountPendingFirstLogin }, want{user: ssoProvVictimID, claims: 1}},
 		"expired state":                                   {link, func(in *ssoProvIn) { in.rowExp = -1 }, want{}},
 		"state of another provider":                       {link, func(in *ssoProvIn) { in.rowProv = "other" }, want{}},

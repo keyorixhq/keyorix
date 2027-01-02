@@ -5,6 +5,11 @@ v0.96.1 or v0.96.3 to v0.97.0 (v0.96.2 has a tag but no published images). It or
 settings are in [UPGRADING.md](../UPGRADING.md) (section numbers below). Work
 through it top to bottom and write down the result of every check.
 
+**Scope of this page.** It covers the hop v0.96.x to v0.97.0 only, so the schema epoch (10) and
+the compatibility floor (3) it quotes are v0.97.0's. `main` is at schema epoch 21, floor 16
+(`internal/storage/factory_schema_epoch.go`); for an upgrade from v0.97.0 use
+[UPGRADING.md](../UPGRADING.md) §7 and [upgrade-rollback.md](upgrade-rollback.md).
+
 **Status of this page.** Every change it names is merged on main, and each was
 re-checked against the merged code and its test (RELEASE-PREP-2). The upgrade path was
 run on the published v0.97.0-rc.2 release artifacts on 2026-11-25 (UPGRADE-VERIFY-1;

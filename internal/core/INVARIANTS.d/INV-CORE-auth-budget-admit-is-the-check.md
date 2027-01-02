@@ -10,8 +10,9 @@
   key is at its fallback limit; and while the budget is degraded a stored row is mirrored before the
   count (`mirrorBelow`, refused only when the key's 4x-limit window is already full, which the stored
   count would refuse as well). The fallback limit applies to a stored row only when its count fails:
-  `unmirrorAtLimit` then counts mirrors too and, at the fallback limit, drops the row's mirror under
-  the same lock before the row is refunded. A count that works keeps the normal limit even while the
+  `othersAtLimit` then counts mirrors too and refuses at the fallback limit; the refused request's
+  mirror goes only with the refund of its stored row (`budgetReleaseStored`), so a refund that
+  fails leaves the row and its mirror both counted (#6467). A count that works keeps the normal limit even while the
   budget is degraded (#6331: one storage error on any key used to hold every address to the
   fallback limit for the window). `reserveBelow` and `mirrorBelow` both refuse at a full 4x-limit
   window, so no add evicts an admitted attempt, even when pending mirrors have filled the window.
@@ -26,6 +27,7 @@
   `TestBudgetAdmit_CountDownBurstKeepsAdmittedAttemptsCounted`,
   `TestBudgetAdmit_DegradedWithHealthyStorageKeepsTheNormalLimit`,
   `TestBudgetAdmit_CountFailedKeepsTheFallbackLimit`,
+  `TestBudgetAdmit_CountFailedRefusalWithFailedReleaseLeavesBothCounted`,
   `TestBudgetAdmit_PendingMirrorsCannotLetAWriteFailureEvictAnAdmittedAttempt`,
   `TestAuthBudgets_IPv6CountsBySlash64`,
   `TestAuthBudgets_FallbackAuditKeepsFullAddress` (SQLite and PostgreSQL). Not covered:

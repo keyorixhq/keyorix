@@ -5321,6 +5321,37 @@ jobs:
           fi
           bash scripts/edge/footprint.sh --targets darwin/arm64,linux/amd64,linux/arm64,linux/arm
 
+  # EDGE-FOOTPRINT-PR-1 (2027-01-01): the same footprint guard as edge-builds,
+  # but on the pull_request, so a PR that pushes a release binary over its
+  # budget fails HERE and not in the merge queue. Why: TestEdgeFootprint_BinarySize
+  # was the cause of 44 of 193 failed queue runs (23%) since 12-25, each one
+  # ejecting a PR and restarting the queue behind it; it is deterministic
+  # (same bytes every time), the FAST profile never ran it (-short skips it, and
+  # edge-builds is FULL only) and the airgap budgets had 0.03% to 3% headroom.
+  # Only the size guard, no ARM cross-build (cross-build.sh stays in edge-builds).
+  # ~3 min on one runner in parallel with the other PR jobs. Skipped when the
+  # PR changes no Go code (same gates as test-quick-root). Not wired into
+  # build-and-test `needs`: it is its own check.
+  edge-footprint-pr:
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.go_unaffected != 'true' && needs.changes.outputs.full_profile != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Edge footprint guard (scripts/edge/footprint.sh)
+        run: bash scripts/edge/footprint.sh --targets darwin/arm64,linux/amd64,linux/arm64,linux/arm
+
   # Nightly failure report. Runs only for the scheduled run, after every other
   # job, and only when at least one of them failed. Opens an issue titled
   # "Nightly main CI failed", or comments on the existing open one so a

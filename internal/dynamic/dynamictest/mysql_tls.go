@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// ServeMySQLTLS starts a loopback server that speaks just enough of the MySQL protocol
+// MySQLTLSServer is a loopback server that speaks just enough of the MySQL protocol
 // to offer TLS, complete the handshake (self-signed certificate: connect with
 // tls=skip-verify) and accept any credentials, then answers a hostile reply.
 //
@@ -30,16 +30,9 @@ import (
 // reply is seq 1); when stage is "auth" it answers the handshake response instead, with
 // the sequence number rewritten from 2 to 3.
 //
-// handshakes counts completed TLS handshakes: a test asserts it is non-zero so a case
+// Handshakes counts completed TLS handshakes: a test asserts it is non-zero so a case
 // that never reached the TLS path cannot pass for one that did. Each connection is
-// dropped after 3 s.
-func ServeMySQLTLS(t testing.TB, stage string, reply []byte) (host, port string, handshakes *atomic.Int32) {
-	t.Helper()
-	s := ServeMySQLTLSObserved(t, stage, reply)
-	return s.Host, s.Port, &s.Handshakes
-}
-
-// MySQLTLSServer is a ServeMySQLTLS server that also records how each connection ended.
+// dropped after 3 s. The server also records how each connection ended.
 type MySQLTLSServer struct {
 	Host, Port string
 	// Handshakes counts completed TLS handshakes.
@@ -48,7 +41,7 @@ type MySQLTLSServer struct {
 	peerClosed atomic.Int32
 }
 
-// ServeMySQLTLSObserved is ServeMySQLTLS plus close tracking. A connection counts as
+// ServeMySQLTLSObserved starts a MySQLTLSServer. A connection counts as
 // closed by the peer when the server's read after the handshake ends in EOF or a reset
 // before the 3 s deadline; a connection the client leaves open until the deadline does
 // not, and neither does one the server ends itself (stage "auth" answers once and hangs

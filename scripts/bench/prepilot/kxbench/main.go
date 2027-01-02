@@ -35,7 +35,7 @@ import (
 	"fmt"
 	"io"
 	"math"
-	mrand "math/rand/v2"
+	"math/big"
 	"net/http"
 	"os"
 	"slices"
@@ -399,7 +399,6 @@ func runLoad(args []string) error {
 	var wg sync.WaitGroup
 	for w := range *clients {
 		wg.Go(func() {
-			rng := mrand.New(mrand.NewPCG(uint64(w)+1, uint64(start.UnixNano()))) // #nosec G404 G115 -- load-pattern choice (which secret to read), not security-sensitive; w and the clock are non-negative
 			// Disjoint write slice: secrets w, w+C, w+2C, ...
 			var mine []int64
 			for i := w; i < n; i += *clients {
@@ -412,7 +411,7 @@ func runLoad(args []string) error {
 				if !t0.Before(end) {
 					break
 				}
-				write := rng.IntN(100) >= *readPct
+				write := randIntN(100) >= *readPct
 				var code int
 				var err error
 				if write {
@@ -421,7 +420,7 @@ func runLoad(args []string) error {
 					code, _, err = a.do(ctx, "PUT", fmt.Sprintf("/api/v1/secrets/%d", id),
 						map[string]string{"value": fmt.Sprintf("v-%d-%d-%d", w, seq, t0.UnixNano())}, nil)
 				} else {
-					id := st.SecretIDs[rng.IntN(n)]
+					id := st.SecretIDs[randIntN(n)]
 					code, _, err = a.do(ctx, "GET", fmt.Sprintf("/api/v1/secrets/%d?include_value=true", id), nil, nil)
 				}
 				if err != nil {
@@ -492,4 +491,16 @@ func pct(sorted []float64, p float64) float64 {
 	}
 	rank := int(math.Ceil(p / 100 * float64(len(sorted))))
 	return sorted[max(rank, 1)-1]
+}
+
+// randIntN returns a uniform int in [0, n) for the load pattern (which secret to
+// read, read or write). crypto/rand rather than a seeded generator: one draw per
+// request costs nothing next to the HTTP round trip, and the tool then has no
+// second kind of randomness to audit.
+func randIntN(n int) int {
+	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
+	if err != nil {
+		panic(fmt.Sprintf("crypto/rand: %v", err)) // crypto/rand.Reader does not fail on supported platforms
+	}
+	return int(v.Int64())
 }

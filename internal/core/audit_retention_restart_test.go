@@ -42,6 +42,24 @@ func purgeRestartCase(t *testing.T, b olderReplicaBackend, oldCount int, genesis
 // #11), and returns that state row as it stood before the restart.
 func restartedOn(t *testing.T, b olderReplicaBackend, oldCount int, genesisAt time.Time, withState bool, after func(f *restartDiff)) (*restartDiff, string) {
 	t.Helper()
+	f, preState, genesis, line, setNow := restartPrepared(t, b, oldCount, genesisAt, withState)
+	res, err := f.c.ApplyAuditSegmentRestart(f.ctx, line, f.writer())
+	require.NoError(t, err)
+	require.Equal(t, genesis, res.GenesisID)
+	setNow(purgeRestartNow)
+	f.at = purgeRestartRecent
+	if after != nil {
+		after(f)
+	}
+	return f, preState
+}
+
+// restartPrepared is restartedOn up to the restart: the trail, the
+// checkpoint, the changed row 5 and the signed restart line, not yet applied.
+// It also returns the genesis id the restart will write and a setter for the
+// core clock (genesisAt until set).
+func restartPrepared(t *testing.T, b olderReplicaBackend, oldCount int, genesisAt time.Time, withState bool) (f *restartDiff, preState string, genesis uint, line string, setNow func(time.Time)) {
+	t.Helper()
 	ctx := context.Background()
 	path, pgDSN, open := b.setup(t)
 	db := open()
@@ -51,7 +69,7 @@ func restartedOn(t *testing.T, b olderReplicaBackend, oldCount int, genesisAt ti
 	c.now = func() time.Time { return now }
 	c.SetAuditCheckpointKey(restartDiffKey, "v1")
 	setAuditDeployment(c, restartDiffDep)
-	f := &restartDiff{t: t, ctx: ctx, path: path, pgDSN: pgDSN, db: db, c: c}
+	f = &restartDiff{t: t, ctx: ctx, path: path, pgDSN: pgDSN, db: db, c: c}
 	at := func(id int) time.Time {
 		if id <= oldCount {
 			return purgeRestartOld
@@ -69,8 +87,7 @@ func restartedOn(t *testing.T, b olderReplicaBackend, oldCount int, genesisAt ti
 	f.setMeta(auditDeploymentIDKey, restartDiffDep)
 	_, _, err := c.WriteAuditCheckpoint(ctx)
 	require.NoError(t, err)
-	var preState string
-	genesis := uint(10)
+	genesis = uint(10)
 	if withState {
 		c.SetAuditIncrementalVerification(24*time.Hour, 3)
 		c.auditVerifyMinWidth = 1
@@ -83,16 +100,8 @@ func restartedOn(t *testing.T, b olderReplicaBackend, oldCount int, genesisAt ti
 		genesis = uint(n) + 1
 	}
 	f.exec("UPDATE audit_events SET description = ? WHERE id = 5", "forged")
-	line, _ := f.signedRestart(5)
-	res, err := c.ApplyAuditSegmentRestart(ctx, line, f.writer())
-	require.NoError(t, err)
-	require.Equal(t, genesis, res.GenesisID)
-	now = purgeRestartNow
-	f.at = purgeRestartRecent
-	if after != nil {
-		after(f)
-	}
-	return f, preState
+	line, _ = f.signedRestart(5)
+	return f, preState, genesis, line, func(t time.Time) { now = t }
 }
 
 func (f *restartDiff) purge(days int) *PurgeAuditLogsResult {
