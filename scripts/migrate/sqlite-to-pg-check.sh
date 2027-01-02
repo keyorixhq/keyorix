@@ -593,6 +593,14 @@ keys_listing() {
     echo "${out:-nothing}"
 }
 
+# require_refusal_text <log> <ere> <what>: a refused restore must be refused FOR THE EXPECTED REASON.
+# A non-zero exit alone also passes for a bad DSN, a missing archive or a crash; the captured log
+# has to carry the reason. Prints the log and fails when it does not. (scripts/drills/selftest.sh
+# extracts this function and runs it against a restore that exits 1 with an unrelated error.)
+require_refusal_text() {
+    grep -qE "$2" "$1" || { cat "$1" >&2; fail "$3"; }
+}
+
 # refusal_legs: restores that must be REFUSED, and what they leave behind (database B, which the
 # kill legs above left empty). Asserts the fail-closed properties (the restore exits non-zero, no key
 # file is installed or changed, the target database content is unchanged, the SQLite source file is
@@ -615,6 +623,7 @@ refusal_legs() {
     if inst_admin "$second" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
         fail "a restore into a NON-EMPTY PostgreSQL database was accepted"
     fi
+    require_refusal_text "$log" 'already has .* table' "the non-empty-target refusal does not say the target already has tables"
     echo "    non-empty target: refused: $(grep -m1 -iE 'not empty|non-empty|already|existing' "$log" | cut -c1-200)"
     echo "    non-empty target: keys/ after the refusal: [$(keys_listing "$second")]"
     [ ! -e "$DRILL_DIR/$second/keys/dek.key" ] && [ ! -e "$DRILL_DIR/$second/keys/kek.salt" ] \
@@ -628,6 +637,7 @@ refusal_legs() {
     if inst_admin "$first" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
         fail "a second plain restore over a loaded target (same instance) was accepted"
     fi
+    require_refusal_text "$log" 'already has .* table' "the second plain-restore refusal does not say the target already has tables"
     mc "$first" table-sums >"$DRILL_DIR/ne-after2.sums" || fail "table-sums after the 2nd refusal"
     cmp -s "$DRILL_DIR/ne-before.sums" "$DRILL_DIR/ne-after2.sums" || fail "the loaded target changed during a refused restore"
     ok "second plain restore over the loaded target (instance holding its keys): refused, B unchanged"
@@ -673,6 +683,7 @@ refusal_legs() {
     if inst_admin "$diffkeys" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
         fail "a restore into a target holding its own keys and schema was accepted"
     fi
+    require_refusal_text "$log" 'already has .* table' "the other-keys refusal does not say the target already has tables"
     echo "    target with other keys: refused: $(grep -m1 -iE 'key|exist|already' "$log" | cut -c1-200)"
     [ "$dek_before" = "$(shasum -a 256 "$DRILL_DIR/$diffkeys/keys/dek.key" | awk '{print $1}')" ] \
         || fail "a refused restore replaced the target's existing dek.key"
@@ -783,8 +794,7 @@ populated_target_legs() {
             else
                 # a plain restore must be refused BECAUSE the database holds tables (restore_postgres.go
                 # refuseNonEmptyPostgresTarget), not for an unrelated reason such as a bad DSN
-                grep -qE 'already has .* table' "$log" \
-                    || { cat "$log" >&2; fail "the plain-restore refusal does not say the target already has tables (instance $inst)"; }
+                require_refusal_text "$log" 'already has .* table' "the plain-restore refusal does not say the target already has tables (instance $inst)"
             fi
             mc "$pop" table-sums >"$DRILL_DIR/pop-after.sums" || fail "table-sums after the refusal"
             cmp -s "$DRILL_DIR/pop-before.sums" "$DRILL_DIR/pop-after.sums" \

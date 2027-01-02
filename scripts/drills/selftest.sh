@@ -324,5 +324,49 @@ grep -qF 'drill_require_same_epoch "$old_epoch" "$new_epoch"' "$HERE/upgrade.sh"
     || { echo "upgrade.sh does not call drill_require_same_epoch in the DRILL_OLD_MAY_START branch"; rc=1; }
 check "upgrade.sh checks the epochs before honouring DRILL_OLD_MAY_START" "$rc"
 
+# --- 9. sqlite-to-pg-check.sh refusal legs check WHY a restore was refused (MIGRATE-SCRIPTS-TAILS-2) ---
+# The plain-restore legs against a non-empty target used to check only `restore` exiting non-zero, so a
+# restore that died of a bad DSN passed. require_refusal_text is extracted from the script (it runs a
+# whole migration, so it cannot be sourced) and run against fake restore logs: the real refusal text
+# passes; an unrelated error that also exits 1, and an empty log, fail the leg. `fail` is stubbed to
+# exit like lib.sh's.
+pgc="$HERE/../migrate/sqlite-to-pg-check.sh"
+sed -n '/^require_refusal_text() {/,/^}/p' "$pgc" >"$WORK/refusal-helper.sh"
+rc=0
+[ -s "$WORK/refusal-helper.sh" ] || { echo "sqlite-to-pg-check.sh has no require_refusal_text"; rc=1; }
+check "sqlite-to-pg-check.sh defines require_refusal_text" "$rc"
+fake_restore() { # <log> <message>: a restore that exits 1 after printing <message>
+    printf '%s\n' "$2" >"$1"
+    return 1
+}
+refusal_leg() { # <log>: the leg's shape against a fake restore log; exits like fail on a wrong reason
+    (
+        # shellcheck disable=SC2329 # called by the extracted helper
+        fail() { echo "FAILED: $*"; exit 1; }
+        # shellcheck disable=SC1091 # extracted just above
+        source "$WORK/refusal-helper.sh"
+        require_refusal_text "$1" 'already has .* table' "refusal does not say the target already has tables"
+    ) >"$WORK/refusal-leg.out" 2>&1
+}
+fake_restore "$WORK/refusal-good.log" "Error: target Postgres database already has 3 table(s) -- restore refuses to overwrite it" || true
+rc=0
+refusal_leg "$WORK/refusal-good.log" || rc=1
+check "refusal leg passes on the real non-empty-target refusal text" "$rc"
+fake_restore "$WORK/refusal-bad-dsn.log" "Error: open storage: dial tcp 127.0.0.1:1: connect: connection refused" || true
+rc=0
+if refusal_leg "$WORK/refusal-bad-dsn.log"; then rc=1; fi
+grep -q 'FAILED: refusal does not say' "$WORK/refusal-leg.out" || rc=1
+check "refusal leg FAILS when the restore exits 1 with an unrelated error (bad DSN)" "$rc"
+: >"$WORK/refusal-empty.log"
+rc=0
+if refusal_leg "$WORK/refusal-empty.log"; then rc=1; fi
+check "refusal leg FAILS when the restore exits 1 with no output" "$rc"
+# every plain-restore leg against a populated target goes through the helper with the same pattern:
+# refusal_legs (non-empty target, second restore, other keys) and populated_target_legs
+rc=0
+n="$(grep -cF "require_refusal_text \"\$log\" 'already has .* table'" "$pgc" || true)"
+[ "$n" -ge 4 ] || { echo "expected >= 4 legs calling require_refusal_text with 'already has .* table', found $n"; rc=1; }
+check "sqlite-to-pg-check.sh: all four plain-restore refusal legs check the refusal text" "$rc"
+
 [ "$FAILS" -eq 0 ] || { echo "drills selftest: $FAILS case(s) failed"; exit 1; }
 echo "drills selftest: all cases green"
