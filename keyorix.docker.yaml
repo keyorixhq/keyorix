@@ -73,3 +73,7 @@ storage:
     # makes every stored secret undecryptable.
     dek_path: "/app/keys/data.key"
     salt_path: "/app/keys/kek.salt"
+# Private CA for your identity providers: uncomment together with the
+# idp-ca-bundle.pem mount in docker-compose.yml (docs/operator/sso-private-ca.md).
+# identity_providers:
+#   ca_bundle_file: /app/config/idp-ca-bundle.pem

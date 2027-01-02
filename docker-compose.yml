@@ -161,6 +161,11 @@ services:
       # Generated certificate, key and /metrics token (0600), kept across restarts.
       - keyorix_tls:/app/tls
       - keyorix_tls_public:/app/tls-public
+      # Private CA for your identity providers (OIDC issuers, OIDC SSO): uncomment
+      # this line and identity_providers.ca_bundle_file in keyorix.docker.yaml
+      # together. The bundle is added to the system roots for IdP requests only
+      # (docs/operator/sso-private-ca.md). Both off = behaviour unchanged.
+      # - ./idp-ca-bundle.pem:/app/config/idp-ca-bundle.pem:ro
     healthcheck:
       test: ["CMD", "sh", "-c", "SSL_CERT_FILE=/app/tls/server.crt wget -q --spider https://localhost:8080/health"]
       interval: 10s
