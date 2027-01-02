@@ -211,6 +211,9 @@ cli	keyorix project environments	cli/cmd/project.go	runProjectEnvironments	none	
 cli	keyorix project health	cli/cmd/project.go	runProjectHealth	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix project hygiene	cli/cmd/project.go	runProjectHygiene	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix project list	cli/cmd/project.go	runProjectList	none	single/no write-shaped call found by a 1-hop scan of the handler body
+cli	keyorix project membership	cli/cmd/project_membership.go		none	no RunE/Run set on this cobra.Command (a parent/grouping command with no direct action)
+cli	keyorix project membership advance	cli/cmd/project_membership.go	runProjectMembershipAdvance	none	single/no write-shaped call found by a 1-hop scan of the handler body
+cli	keyorix project membership list	cli/cmd/project_membership.go	runProjectMembershipList	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix project resume-secrets	cli/cmd/project_freeze.go	<expr>	D	project_freeze.go projectResumeSecretsCmd.RunE makes exactly one write call, client.ResumeProjectSecretsWithResponse; the fan-out is server-side.
 cli	keyorix project stats	cli/cmd/project.go	runProjectStats	none	single/no write-shaped call found by a 1-hop scan of the handler body
 cli	keyorix project suspend-secrets	cli/cmd/project_freeze.go	<expr>	D	project_freeze.go projectSuspendSecretsCmd.RunE makes exactly one write call, client.SuspendProjectSecretsWithResponse; the per-secret fan-out and its single audit event are server-side (the REST row for POST /projects/{id}/secrets/suspend-all).

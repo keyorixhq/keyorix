@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -156,5 +157,54 @@ func TestRunInviteResend_MatchesOldCLIOutputShape(t *testing.T) {
 	})
 	if !containsAll(out, "Invitation link reissued for invitation 3.", "Setup link delivered to pending@example.test via smtp.") {
 		t.Fatalf("output missing expected fields, got: %q", out)
+	}
+}
+
+func TestRunInviteList_AcceptedInviteeGetsMembershipHint(t *testing.T) {
+	srv := inviteTestServer(t, "/api/v1/projects/1/invitations", http.MethodGet, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"data":{"invitations":[{"ID":3,"Email":"bob@example.test","Role":"editor","State":"accepted","ExpiresAt":null},{"ID":4,"Email":"eve@example.test","Role":"editor","State":"accepted","ExpiresAt":null}]}}`)
+	})
+	setPATCreds(t, srv)
+	inviteListProject = "test-project"
+	defer func() { inviteListProject, inviteListFormat = "", outputTable }()
+
+	out := captureStdout(t, func() {
+		if err := runInviteList(inviteListCmd, nil); err != nil {
+			t.Fatalf("runInviteList: %v", err)
+		}
+	})
+	if !containsAll(out, "keyorix project membership list \"test-project\" --state invited") || strings.Count(out, "project membership list") != 1 {
+		t.Fatalf("want exactly one hint line naming the membership command, got: %q", out)
+	}
+
+	// Structured output stays data only.
+	inviteListFormat = outputJSON
+	out = captureStdout(t, func() {
+		if err := runInviteList(inviteListCmd, nil); err != nil {
+			t.Fatalf("runInviteList json: %v", err)
+		}
+	})
+	if strings.Contains(out, "membership") {
+		t.Fatalf("json output must not carry the hint, got: %q", out)
+	}
+}
+
+func TestRunInviteList_PendingOnlyHasNoMembershipHint(t *testing.T) {
+	srv := inviteTestServer(t, "/api/v1/projects/1/invitations", http.MethodGet, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"data":{"invitations":[{"ID":3,"Email":"pending@example.test","Role":"editor","State":"pending","ExpiresAt":null}]}}`)
+	})
+	setPATCreds(t, srv)
+	inviteListProject = "test-project"
+	defer func() { inviteListProject = "" }()
+
+	out := captureStdout(t, func() {
+		if err := runInviteList(inviteListCmd, nil); err != nil {
+			t.Fatalf("runInviteList: %v", err)
+		}
+	})
+	if strings.Contains(out, "membership") {
+		t.Fatalf("no accepted invitation, no hint; got: %q", out)
 	}
 }
