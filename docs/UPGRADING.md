@@ -4808,7 +4808,7 @@ schema epoch (ADR-101). Which rollback is possible depends on the floor:
 - **Floor raised: restore the backup.**
   - v0.96.x → v0.97.0 (floor 3, §6q): the old binary refuses with `database declares a
     minimum compatible schema epoch of 3 (database schema epoch 10)`.
-  - v0.97.0 → the next release (today `main`, schema epoch 22, floor 16;
+  - v0.97.0 → the next release (today `main`, schema epoch 23, floor 16;
     `minCompatibleSchemaEpoch` in `internal/storage/factory_schema_epoch.go`): the floor was
     raised to 15 by audit hash version 3 (§6zzo) and to 16 by the audit segment restart
     (§6zzp), so v0.97.0

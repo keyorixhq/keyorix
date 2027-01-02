@@ -57,9 +57,25 @@ templates already use.
   principal's bucket, even from the same address.
 - **Never limited.** `/health`, `/readyz`, `/api/v1/version`, `/status` and `/metrics` are
   outside the budget, so probes and scrapes keep working under load.
-- **Readiness does not reflect load today.** `/readyz` reports only whether the database
-  answers, so a replica that is saturated still answers `200` and keeps receiving traffic;
-  [ADR-142](../adr-142-overload-shedding.md) (Proposed) describes the planned change.
+- **Readiness reflects load only with the admission limit on.** The per-principal budget
+  never changes `/readyz`. With `server.admission.enabled: true`, `/readyz` also answers
+  `503 {"status":"not_ready","reason":"overloaded"}` when the replica has refused requests
+  in each of the last 10 seconds and at least 5% of its admission decisions in that window
+  were refusals. It answers `200` again after 15 seconds with no refusal and fewer requests
+  in flight than half of `server.admission.max_in_flight`. Two rules keep this from taking
+  capacity away:
+  - A replica never reports overloaded as the only live replica, and never on SQLite,
+    which is single node by design.
+  - On PostgreSQL, each replica writes a presence row every 5 seconds (table
+    `replica_presence`; a row older than 15 seconds is not live). A replica switches to
+    overloaded only if, counting itself, fewer than half of the live replicas are then
+    overloaded. So with 2 replicas neither switches, with 3 or 4 one can, and with 5 two
+    can. If that decision takes longer than 200 ms, or the database cannot be reached, the
+    replica stays ready.
+
+  `/health` never reflects load. The metrics are `keyorix_readiness_overloaded` and
+  `keyorix_readiness_overload_transitions_total{to}` ([metrics](metrics.md)).
+  [ADR-142](../adr-142-overload-shedding.md) section 8 has the design.
 - **gRPC streams.** Opening a stream spends from its own bucket, separate from the unary
   one, with the same numbers.
 - Idle buckets are dropped after ten minutes.

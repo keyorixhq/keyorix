@@ -5,9 +5,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-// The ADR-142 section 9 series, except the readiness ones (implementation PR 3).
-// Every label is a closed set: class (Class), transport (Transport), reason
-// (Reason), outcome (admitted|refused).
+// The ADR-142 section 9 series. Every label is a closed set: class (Class),
+// transport (Transport), reason (Reason), outcome (admitted|refused), to
+// (overloaded|ready).
 var (
 	inFlight = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "keyorix_admission_in_flight",
@@ -34,4 +34,12 @@ var (
 		Name: "keyorix_admission_exempt_total",
 		Help: "Narrowing and emergency requests that went around the admission limit, by transport (http|grpc) and class (narrowing|emergency).",
 	}, []string{"transport", "class"})
+	readinessOverloaded = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "keyorix_readiness_overloaded",
+		Help: "1 while /readyz reports this replica not_ready with reason overloaded (ADR-142 section 8), else 0.",
+	})
+	readinessTransitions = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "keyorix_readiness_overload_transitions_total",
+		Help: "Readiness switches caused by overload, by the state switched to (overloaded|ready).",
+	}, []string{"to"})
 )

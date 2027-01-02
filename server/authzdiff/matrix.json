@@ -5829,7 +5829,7 @@
     {
       "key": "REST GET /readyz",
       "layer": "rest",
-      "handler": "handlers.ReadinessCheck(coreService)",
+      "handler": "handlers.ReadinessCheck(coreService, handlers.AdmissionOverloaded(\u0026cfg.Server.Admission))",
       "gated": false,
       "mutating": false,
       "secret_reading": false,

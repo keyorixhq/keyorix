@@ -71,6 +71,7 @@ func AllModels() []any {
 		&models.RateLimit{},
 		&models.RecoveryKeyRecord{},
 		&models.RejectionReasonTemplate{},
+		&models.ReplicaPresence{},
 		&models.RiskException{},
 		&models.Role{},
 		&models.RolePermission{},

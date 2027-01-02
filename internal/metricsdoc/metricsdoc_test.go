@@ -71,6 +71,7 @@ var boundedLabels = map[string]string{
 	"reason":    "closed enum documented in the metric help (unreachable/timeout/server_error, admission timeout/queue_full)",
 	"class":     "closed set of ADR-142 admission classes (admission.Class: normal, export, narrowing, emergency)",
 	"transport": "closed set: http, grpc (admission.Transport)",
+	"to":        "closed set: overloaded, ready (the two ADR-142 readiness states, admission/readiness.go)",
 	"lock":      "closed set of advisory-lock kinds (config.lockLossKinds plus `other`), listed in the metric help",
 }
 

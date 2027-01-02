@@ -441,6 +441,7 @@ func main() { // NOSONAR -- cognitive complexity 22, suppress go:S3776
 	// ADR-101 amendment: also stop when a newer binary raises the schema
 	// compatibility floor above this one while it runs (schema_floor_watch.go).
 	floorRaised := startSchemaFloorWatch(ctx, cfg, coreService)
+	startAdmissionReadiness(ctx, cfg, coreService) // ADR-142 section 8 (admission_readiness.go)
 	if awaitShutdown(sigChan, presence.Lost(), swGuard.Lost(), floorRaised) != "" {
 		lockLost.Store(true)
 	}

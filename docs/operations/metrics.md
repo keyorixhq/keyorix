@@ -46,6 +46,8 @@ Served at: server `GET /metrics` (unauthenticated; keep inside your perimeter)
 | `keyorix_notify_delivery_retries_total` | counter | `channel` | Notification deliveries retried after a transient failure, by channel. |
 | `keyorix_proxy_peer_refused_total` | counter | `listener` | Connections a cleartext listener (http\|grpc) closed in proxy mode (server.certificates.source: proxy, ADR-126 2.7) because the peer is neither loopback nor in server.http.trusted_proxies. Any increase means a client reached the server around its TLS-terminating proxy, or trusted_proxies misses a proxy address. |
 | `keyorix_rate_limit_rejections_total` | counter | `limiter` | Requests refused by a rate limiter (HTTP 429 / gRPC ResourceExhausted), by limiter (principal\|token_auth_failure\|grpc_principal\|grpc_token_auth_failure). |
+| `keyorix_readiness_overload_transitions_total` | counter | `to` | Readiness switches caused by overload, by the state switched to (overloaded\|ready). |
+| `keyorix_readiness_overloaded` | gauge | - | 1 while /readyz reports this replica not_ready with reason overloaded (ADR-142 section 8), else 0. |
 | `keyorix_role_permission_generation_tamper_total` | counter | `reason` | Times the role-permission generation triggers or the system_metadata row they write were found changed and every replica's permission cache was invalidated. reason: tamper (changed outside a release; restored) or newer_definition (a newer release's definition during a rolling upgrade; left in place). |
 | `keyorix_scheduler_run_duration_seconds` | histogram | `scheduler` | Duration of scheduler ticks that actually ran (success or failure), by scheduler name. |
 | `keyorix_scheduler_runs_total` | counter | `scheduler`, `outcome` | Background scheduler ticks, by scheduler name and outcome (success\|failure\|skipped). |
@@ -126,4 +128,5 @@ Every label used above and why its values are bounded. Secret names, paths, user
 | `state` | closed enum: source states (suspended/expired/expiring), pool connection state (in_use/idle), single_writer guard state (settling/authoritative/confirming), encryption state (disabled/uninitialized/ready) |
 | `status` | HTTP status code (a few dozen values) or gRPC `success`/`error` |
 | `step` | string literal at each besteffort.Run call site (fixed set in source) |
+| `to` | closed set: overloaded, ready (the two ADR-142 readiness states, admission/readiness.go) |
 | `transport` | closed set: http, grpc (admission.Transport) |

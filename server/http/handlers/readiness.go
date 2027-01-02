@@ -4,6 +4,9 @@
 // probe stops routing traffic to a replica whose database is unreachable. This is
 // distinct from /health (HealthCheck), which is a lightweight liveness signal that must
 // NOT depend on the database — a transient DB blip should not restart the pod.
+// With the admission limit on, it also answers 503 reason "overloaded" while the
+// replica's ADR-142 section 8 readiness says so (internal/admission/readiness.go);
+// /health never reflects load.
 package handlers
 
 import (
@@ -11,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/keyorixhq/keyorix/internal/admission"
+	"github.com/keyorixhq/keyorix/internal/config"
 	"github.com/keyorixhq/keyorix/internal/core"
 )
 
@@ -37,10 +42,20 @@ type readinessCache struct {
 	notReady bool
 }
 
+// AdmissionOverloaded is the overload state of the limiter cfg configures (the
+// instance the /api/v1 admission middleware uses), for ReadinessCheck; with the
+// limit off it always reports false.
+func AdmissionOverloaded(cfg *config.AdmissionConfig) func() bool {
+	return admission.For(cfg).Readiness().Overloaded
+}
+
 // ReadinessCheck returns a handler for GET /readyz that reports whether the server is
 // ready to serve traffic (database reachable). 200 = ready, 503 = not ready. The error
 // detail is intentionally generic so internals aren't leaked on an unauthenticated route.
-func ReadinessCheck(svc *core.KeyorixCore) http.HandlerFunc {
+// overloaded, when not nil, is the admission limiter's in-memory overload state
+// (admission.Readiness.Overloaded); it is read on every request and never touches the
+// database. An unreachable database is reported first.
+func ReadinessCheck(svc *core.KeyorixCore, overloaded func() bool) http.HandlerFunc {
 	cache := &readinessCache{}
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -62,6 +77,11 @@ func ReadinessCheck(svc *core.KeyorixCore) http.HandlerFunc {
 		if notReady {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_ = encodeJSONResponse(w, map[string]string{"status": "not_ready", "reason": "database unreachable"})
+			return
+		}
+		if overloaded != nil && overloaded() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = encodeJSONResponse(w, map[string]string{"status": "not_ready", "reason": "overloaded"})
 			return
 		}
 		_ = encodeJSONResponse(w, map[string]string{"status": "ready"})
