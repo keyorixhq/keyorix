@@ -147,6 +147,10 @@ func (c *KeyorixCore) GrantSecretACL(ctx context.Context, actorID, secretID, use
 			}
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
+		// ADR-139: the granter's liveness again, on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, actorID); err != nil {
+			return err
+		}
 		c.writeAuditEventFullOn(ctx, tgt, EventSecretACLGranted, actorPtr(actorID), &secretID, &projectID, "",
 			fmt.Sprintf("granted %s ACL %v on %s", c.auditRef(ctx, tx, auditKindUser, userID), perms, c.auditRef(ctx, tx, auditKindSecret, secretID)))
 		return nil

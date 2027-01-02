@@ -94,6 +94,32 @@ entry. Nothing is staged.
 **Override.** None. Official bundles never contain such entries. If one does, the file was
 not produced by the Keyorix release pipeline, or it was altered. Do not import it.
 
+## Licence clock floor
+
+`bundle import` checks the licence before the bundle. It judges the licence by this host's
+clock, but never earlier than the latest of:
+
+- the build date of the CLI,
+- the signed release date of the last import recorded in `--dest`, when that record still
+  verifies,
+- the latest release date imported into `--dest`, kept in the install-state record outside it
+  (`$XDG_CONFIG_HOME/keyorix/bundle-installs`, `~/.keyorix/bundle-installs`, or
+  `$KEYORIX_BUNDLE_STATE_DIR/bundle-installs`).
+
+A clock set back below that date is judged at it, and a `WARNING` names which one applied. The
+third item means that someone who can write `--dest`, but not the install-state directory,
+cannot lower the floor by putting the signed record of an older import back into `--dest`. That
+swap also makes the next import fail, because the record no longer names the installed version.
+
+That date only rises. `--reset-install-state`, `--allow-older-bundle` and a wiped `--dest` at the
+same path do not lower it. Only deleting or editing the install-state record does, so keep that
+directory writable by the operator account alone. With
+`KEYORIX_BUNDLE_STATE_DIR=-` there is no install-state record, and the floor is the build date and
+the record in `--dest` only.
+
+**Upgrading the CLI.** An install-state record written by an older CLI has no release date. It
+is still read and refuses nothing new; the first import with this CLI adds the date.
+
 ## Release age warning
 
 Verify and import both print the bundle's signed release date and its age, for example

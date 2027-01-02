@@ -306,28 +306,39 @@ func archivePublicationFact(stagingDir string, manifest backupfmt.Manifest, ck a
 
 // refuseConfiguredAnchorDirWithoutOwnAnchor is ADR-127 B4 for a restore, the
 // rule the server applies at start (internal/core readAuditAnchorDir): the
-// configured directory holds files, none is signed under the archive's
-// checkpoint key version, and the archive shows publication was on. The
-// deployment's anchors were replaced by files that cannot be checked (another
-// key's anchors, junk), which is an empty directory with decoys; restoring
-// would install a trail the first start reads BROKEN. There is no
-// --allow-rollback override, as for the empty directory. A file under the
-// archive's key version is this deployment's anchor whatever it certifies:
-// the unbound refusal and the reference comparison handle it. Two cases keep
-// the server's not_proven and are not refused here: an archive whose seal
-// records fail their signature (the check before install refuses it with the
-// seal's own reason), and the replaced-key window (archiveReplacedKeyWindow).
+// configured directory holds files, none authenticates under the archive's
+// checkpoint key (a file that only claims the key version, with a signature
+// that does not verify, does not count), and the archive shows publication was
+// on. The deployment's anchors were replaced by files that cannot be checked
+// (another key's anchors, forged or junk files), which is an empty directory
+// with decoys; restoring would install a trail the first start reads BROKEN.
+// There is no --allow-rollback override, as for the empty directory. A file
+// that authenticates under the archive's key is this deployment's anchor
+// whatever it certifies: the unbound refusal and the reference comparison
+// handle it. Two cases keep the server's not_proven and are not refused here:
+// an archive whose seal records fail their MAC (the check before install
+// refuses it with the seal's own reason when the manifest checkpoint is under
+// the archive's key version, archiveSealedHighWater; under another version it
+// is not checked there and the server's not_proven stands), and the
+// replaced-key window (archiveReplacedKeyWindow).
 func refuseConfiguredAnchorDirWithoutOwnAnchor(configured *auditverify.AnchorDir, stagingDir string, manifest backupfmt.Manifest, ck auditCheckpointKey, seals []*auditverify.Seal) error {
 	if configured == nil || len(configured.Files) == 0 {
 		return nil
 	}
 	foreignKIDs := map[string]bool{}
+	bindings := auditverify.AnchorBindings(seals)
 	for _, f := range configured.Files {
 		if f.Bundle == nil {
 			continue
 		}
 		if f.Bundle.KeyVersion == ck.version {
-			return nil
+			// Only a file that authenticates is this deployment's anchor
+			// (under any seal list prefix, as the server counts it); one that
+			// merely claims the key version is a decoy.
+			if _, _, ok := auditverify.AuthenticateAnchor(f.Bundle, [][]byte{ck.key}, bindings); ok {
+				return nil
+			}
+			continue
 		}
 		foreignKIDs[f.Bundle.KeyVersion] = true
 	}

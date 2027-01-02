@@ -658,22 +658,38 @@ func (c *KeyorixCore) IssueLease(ctx context.Context, configID uint, ttlSeconds 
 		}
 	}
 	issuedByUser, issuedByMachine := issuer.issuerColumns()
-	lease, err := c.storage.CreateDynamicSecretLease(ctx, &models.DynamicSecretLease{
-		ConfigID:       cfg.ID,
-		LeaseID:        leaseID,
-		ProjectID:      cfg.ProjectID,
-		EnvironmentID:  cfg.EnvironmentID,
-		RoleName:       roleName,
-		CredentialEnc:  credEnc,
-		CredentialMeta: credMeta,
-		Status:         "active",
-		IssuedAt:       c.now(),
-		ExpiresAt:      expiresAt,
+	// ADR-139: the issuer's liveness again, on its locked row (actorActiveFence),
+	// in the transaction that records the lease. A suspension committed since the
+	// check at the top refuses the lease, and the credential minted for it is
+	// revoked below like any lease that does not persist.
+	var lease *models.DynamicSecretLease
+	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		if aerr := requireActorActiveInTx(ctx, tx, userID); aerr != nil {
+			return aerr
+		}
+		var cerr error
+		lease, cerr = tx.CreateDynamicSecretLease(ctx, &models.DynamicSecretLease{
+			ConfigID:       cfg.ID,
+			LeaseID:        leaseID,
+			ProjectID:      cfg.ProjectID,
+			EnvironmentID:  cfg.EnvironmentID,
+			RoleName:       roleName,
+			CredentialEnc:  credEnc,
+			CredentialMeta: credMeta,
+			Status:         "active",
+			IssuedAt:       c.now(),
+			ExpiresAt:      expiresAt,
 
-		IssuedByUserID:            issuedByUser,
-		IssuedByMachineIdentityID: issuedByMachine,
+			IssuedByUserID:            issuedByUser,
+			IssuedByMachineIdentityID: issuedByMachine,
+		})
+		return cerr
 	})
 	if err != nil {
+		if errors.Is(err, ErrPermissionDenied) {
+			c.cleanupOrphanedRole(ctx, cfg, engine, adminDSN, roleName, userID)
+			return nil, err
+		}
 		// Also the #2652 path: storage refuses an active lease whose config a
 		// concurrent DeleteProject (#369) or disable committed after the cfg.Disabled
 		// check above, so the credential minted for it is revoked here, not leaked.

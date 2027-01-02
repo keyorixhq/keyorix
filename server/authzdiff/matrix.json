@@ -10913,7 +10913,7 @@
       "guards": [
         "Authorize"
       ],
-      "core_refusal": "none"
+      "core_refusal": "typed"
     },
     {
       "core": "ResumeProjectSecrets",

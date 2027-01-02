@@ -115,6 +115,10 @@ func (c *KeyorixCore) replaceUserRoleSet(ctx context.Context, r roleSetReplace) 
 			if err := lockUserRowsOn(ctx, tx, r.userID); err != nil {
 				return err
 			}
+			// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+			if err := requireActorActiveInTx(ctx, tx, humanActorID(r.actorID, r.actorIsMachine)); err != nil {
+				return err
+			}
 			_, err := c.applyRoleSetOn(ctx, tx, tgt, r, nil, add, true) // additions only
 			return err
 		})
@@ -323,6 +327,10 @@ func (c *KeyorixCore) swapUserRoleSet(ctx context.Context, r roleSetReplace, rem
 				return err
 			}
 			if err := lockUserRowsOn(ctx, tx, r.userID); err != nil {
+				return err
+			}
+			// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+			if err := requireActorActiveInTx(ctx, tx, humanActorID(r.actorID, r.actorIsMachine)); err != nil {
 				return err
 			}
 			var err error
