@@ -66,6 +66,18 @@ func (c *KeyorixCore) ShareSecret(ctx context.Context, req *ShareSecretRequest) 
 	// project keeps their OwnerID tag until ClearProjectSecretOwnership runs.
 	// requireShareAuthority says which half failed (#2976: a global-only admin owns
 	// what they create but is a member of no project, and used to get a bare 403).
+	//
+	// OWNERSHIP-ORACLE-SHARE-1: the refusal names a fact about the secret (it exists and
+	// is someone else's). A caller who may not read the secret is refused as for a
+	// secret that does not exist, so the answer cannot be used to probe secret IDs.
+	if !secretOwnedBy(secret.OwnerID, req.SharedBy) {
+		if err := c.requireSecretActionGate(ctx, req.SharedBy, secret, permSecretsRead, ""); err != nil {
+			if errors.Is(err, ErrPermissionDenied) {
+				return nil, shareRefusal(ErrShareSecretNotReadable)
+			}
+			return nil, err // a lookup fault stays a fault (503), not a verdict
+		}
+	}
 	if err := c.requireShareAuthority(ctx, secret, req.SharedBy); err != nil {
 		return nil, err
 	}
