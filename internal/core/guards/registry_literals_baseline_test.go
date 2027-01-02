@@ -6,9 +6,9 @@
 //
 // TestGuardsRegistryLiterals_DoNotGrow parses every *_test.go file of this package
 // (go/parser, no regexp), finds the top-level `var <name> = <composite literal>`
-// of mfaStepUpPurposeAllowlist and bestEffortCallAllowlist and fails when the
-// literal has more elements than registryLiteralBaseline (the size on main when
-// this guard landed: 0 for both). A baseline may only be lowered; a PR that
+// of mfaStepUpPurposeAllowlist, bestEffortCallAllowlist and actorLivenessClasses
+// and fails when the literal has more elements than registryLiteralBaseline (the
+// size on main when each table landed: 0 for all). A baseline may only be lowered; a PR that
 // raises one is the thing to review.
 //
 // What it does NOT check:
@@ -42,6 +42,7 @@ import (
 var registryLiteralBaseline = map[string]int{
 	"mfaStepUpPurposeAllowlist": 0,
 	"bestEffortCallAllowlist":   0,
+	"actorLivenessClasses":      0,
 }
 
 // registryLiteralLen returns the number of elements in the composite literal

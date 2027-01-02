@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ErrInstallStateReset means the external install-state record (see
@@ -60,12 +61,20 @@ func externalStateBaseDir() string {
 // hex SHA-256 of the record file, the key-id that verified it then, and the commit time
 // (RFC 3339, UTC). They let the next import accept that record after its key was rotated out
 // or passed its validity end (see previousFromInstallState). An older CLI wrote none of them.
+//
+// ReleaseFloor (RFC 3339, UTC) is the latest signed released_at of any import committed into
+// destDir while this record was kept: it only rises, also across an acknowledged reset and an
+// --allow-older-bundle import (see nextReleaseFloor). It is the copy of the licence time floor
+// that a user who can write destDir cannot lower by swapping in an older, validly signed
+// manifest record (RecordedReleaseFloor, BUNDLE-DEST-ROLLBACK-1). An older CLI wrote none; the
+// first import by a newer CLI writes it.
 type externalStateRecord struct {
 	DestDir      string `json:"dest_dir"`
 	Version      string `json:"version"`
 	RecordSHA256 string `json:"manifest_record_sha256,omitempty"`
 	KeyID        string `json:"key_id,omitempty"`
 	ImportedAt   string `json:"imported_at,omitempty"`
+	ReleaseFloor string `json:"release_floor,omitempty"`
 }
 
 // externalStatePath returns the path the external install-state record for destDir would
@@ -248,4 +257,20 @@ func reconcileInstallState(destDir string, acknowledgeReset bool) (version strin
 	default:
 		return "", false, nil
 	}
+}
+
+// nextReleaseFloor is the ReleaseFloor the import of a manifest released at released writes for
+// destDir: the later of released and the ReleaseFloor already recorded there. An absent,
+// unreadable or unparsable previous record contributes nothing (the import that reads it has
+// already been through reconcileInstallState, which fails closed on a corrupt record). "" when
+// neither is known (a manifest without released_at on a destination with no floor yet).
+func nextReleaseFloor(destDir string, released time.Time) string {
+	floor := released.UTC()
+	if prev, ok := RecordedReleaseFloor(destDir); ok && prev.After(floor) {
+		floor = prev
+	}
+	if floor.IsZero() {
+		return ""
+	}
+	return floor.Format(time.RFC3339)
 }

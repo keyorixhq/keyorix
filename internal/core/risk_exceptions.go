@@ -436,6 +436,10 @@ func (c *KeyorixCore) ApproveRiskException(ctx context.Context, actorID uint, ac
 	// AUDIT-TX-3: an approval suppresses a violation from the posture, so it is
 	// grant-shaped: the approval and its audit row commit together (fail closed).
 	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorIsMachine)); err != nil {
+			return err
+		}
 		matched, aerr := tx.ApproveRiskExceptionIfPending(ctx, e)
 		if aerr != nil {
 			return aerr

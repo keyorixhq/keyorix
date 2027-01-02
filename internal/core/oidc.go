@@ -117,6 +117,10 @@ func (c *KeyorixCore) CreateOIDCBinding(ctx context.Context, projectID, machineI
 	// authority, so an audit log that refuses the row binds nothing.
 	var b *models.MachineIdentityOIDCBinding
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+		if aerr := requireActorActiveInTx(ctx, tx, actorID); aerr != nil {
+			return aerr
+		}
 		var cerr error
 		b, cerr = tx.CreateOIDCBinding(ctx, &models.MachineIdentityOIDCBinding{
 			MachineIdentityID: machineID,

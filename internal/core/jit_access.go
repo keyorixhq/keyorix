@@ -58,7 +58,7 @@ func (c *KeyorixCore) AssignUserRoleWithExpiry(ctx context.Context, actorID, use
 			return err
 		}
 		// grantTargetExistsFence: the target check again in the grant's transaction (NOV-3 P03).
-		return c.grantUserRoleAudited(ctx, chainTxFences(grantTargetExistsFence(userID), sodUserGrantFence(userID, []uint{roleID}, Scope{})), actorID, userID, roleID, scope, &expiresAt, false)
+		return c.grantUserRoleAudited(ctx, chainTxFences(grantTargetExistsFence(userID), sodUserGrantFence(userID, []uint{roleID}, Scope{}), actorActiveFence(humanActorID(actorID, actorIsMachine))), actorID, userID, roleID, scope, &expiresAt, false)
 	})
 }
 
@@ -110,7 +110,7 @@ func (c *KeyorixCore) AssignGroupRoleWithExpiry(ctx context.Context, actorID, gr
 	// (rbac_management.go).
 	return c.storage.WithNamedLock(ctx, sodGrantLockKey("group", groupID), func(ctx context.Context) error {
 		write := func(ctx context.Context, fence txFence) error {
-			return c.grantGroupRoleAudited(ctx, fence, actorID, groupID, roleID, scope, &expiresAt)
+			return c.grantGroupRoleAudited(ctx, chainTxFences(fence, actorActiveFence(humanActorID(actorID, actorIsMachine))), actorID, groupID, roleID, scope, &expiresAt)
 		}
 		policies, adding, needed, err := c.groupGrantSoDContext(ctx, roleID)
 		if err != nil {

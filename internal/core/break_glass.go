@@ -550,6 +550,12 @@ func (c *KeyorixCore) grantBreakGlassTx(
 	if !member {
 		return nil, refuseBreakGlass(fmt.Sprintf("%s: %s", i18n.T("ErrorPermissionDenied", nil), "break-glass is available only to members of the project"), ErrBreakGlassNotProjectMember, ErrPermissionDenied)
 	}
+	// ADR-139: the activating user's liveness again, on the row locked above
+	// (actorActiveFence): a suspension committed since ActivateBreakGlass read it
+	// refuses the emergency grant.
+	if err := requireActorActiveInTx(ctx, tx, userID); err != nil {
+		return nil, err
+	}
 	a, err := tx.CreateBreakGlassActivation(ctx, &models.BreakGlassActivation{
 		ProjectID:     projectID,
 		UserID:        userID,
