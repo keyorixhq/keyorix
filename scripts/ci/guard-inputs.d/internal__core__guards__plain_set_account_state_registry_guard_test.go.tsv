@@ -1,0 +1,1 @@
+internal/core/guards/plain_set_account_state_registry_guard_test.go	operator/**/*.go	walks every non-test .go file in the repository (ACCOUNT-STATE-TAILS-1 widened it from the core family) for plain SetAccountState callers; operator/ Go is the only walked tree whose change alone runs no Go job

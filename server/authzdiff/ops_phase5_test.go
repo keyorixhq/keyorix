@@ -384,6 +384,12 @@ func userOp(name, row, perm, method, suffix string, target func(*fixtures) uint,
 	}
 }
 
+// coreGateExcludedOp marks spec's core leg as recorded but not compared (opSpec.coreGateExcluded).
+func coreGateExcludedOp(spec opSpec) opSpec {
+	spec.coreGateExcluded = true
+	return spec
+}
+
 func acct(fx *fixtures) uint { return fx.ux.acctUserID }
 
 func userPhase5Ops() []opSpec {
@@ -472,11 +478,15 @@ func userPhase5Ops() []opSpec {
 				return err
 			},
 		},
-		userOp("user.restore", "RestoreUser", "users.write", http.MethodPost, "/restore",
+		// coreGateExcluded (ADR-139): core's own refusals here are the admin-rank
+		// ceiling (ErrInsufficientAdminAuthority, not a typed core outcome) and, since
+		// the in-transaction actor-liveness check, an inactive actor; it does not
+		// re-check the router's users.write gate. The core leg is recorded, not compared.
+		coreGateExcludedOp(userOp("user.restore", "RestoreUser", "users.write", http.MethodPost, "/restore",
 			func(fx *fixtures) uint { return fx.ux.deletedUserID },
 			func(ctx context.Context, lg *leg, p *principal) error {
 				return lg.c.RestoreUser(ctx, p.userID, lg.fx.ux.deletedUserID)
-			}),
+			})),
 		userOp("user.suspend", "SuspendUser", "users.write", http.MethodPost, "/suspend", acct,
 			func(ctx context.Context, lg *leg, p *principal) error {
 				return lg.c.SuspendUser(ctx, p.userID, acct(lg.fx))

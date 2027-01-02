@@ -1,9 +1,13 @@
 package guards
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -21,8 +25,8 @@ import (
 // SetAccountStateIfMatches with the state it read, and re-decide on a mismatch.
 //
 // This guard makes every remaining plain caller an explicit, checked decision:
-// each core family function that calls a method named SetAccountState is listed
-// in plainSetAccountStateCallers with a class the guard verifies from the body:
+// each function in the repository's non-test Go sources that calls a method named
+// SetAccountState is listed in plainSetAccountStateCallers with a class the guard verifies from the body:
 //
 //   - "locked:<reason>": the function calls LockUserForUpdate, so the state it
 //     writes is decided on the row as it is now, inside the write's transaction;
@@ -32,14 +36,49 @@ import (
 //
 // A new plain caller is red until it is one of these; the usual fix is the
 // conditional form, which this guard does not report. Stale rows are red too.
-// Function literals count toward their enclosing declaration. Blind spots: a
-// write through a raw gorm handle, a storage method of another name, a caller
-// outside the core family (coreFamilySources; server/admin/recover_admin_logic.go
-// locks the row itself), and whether a "fixed:" reason is true.
+// Function literals count toward their enclosing declaration. The scan covers the
+// whole repository (plainSetAccountStateSources), not only the core family, so a
+// new caller in server/admin or any other package is red too (ACCOUNT-STATE-TAILS-1);
+// a method itself named SetAccountState (a storage wrapper forwarding the call,
+// faultstorage, storagetest.HookStore) decides nothing and is not a caller. Rows
+// of internal/core are keyed "file.go:Func", all others by repository path. Blind
+// spots: a write through a raw gorm handle, a storage method of another name,
+// _test.go files, web/ and testdata/, and whether a "fixed:" reason is true.
 var plainSetAccountStateCallers = map[string]string{
-	"account_state.go:setAccountStateInTx":        "locked:the shared state-transition helper (SuspendUser, ReactivateUser, RequirePasswordReset, MigrateUserToMachine, ReissueOneTimePassword) locks the row and applies its blocked-state rules to the locked row before writing the caller's state",
-	"users.go:RestoreUser":                        "fixed:password_reset_required on an account that was deleted; tx.RestoreUser's UPDATE holds the row lock and UpdateUserIfActiveStateMatches is conditional, so no concurrent state change lies between them",
-	"mfa_reset_effect.go:ResetMFACredentialsInTx": "fixed:password_reset_required; both callers (mfa_reset.go approval, server/admin reset_mfa_logic.go) pass the row they locked in the same transaction after refusing a blocked target on it",
+	"account_state.go:setAccountStateInTx":                        "locked:the shared state-transition helper (SuspendUser, ReactivateUser, RequirePasswordReset, MigrateUserToMachine, ReissueOneTimePassword) locks the row and applies its blocked-state rules to the locked row before writing the caller's state",
+	"users.go:RestoreUser":                                        "fixed:password_reset_required on an account that was deleted; tx.RestoreUser's UPDATE holds the row lock and UpdateUserIfActiveStateMatches is conditional, so no concurrent state change lies between them",
+	"mfa_reset_effect.go:ResetMFACredentialsInTx":                 "fixed:password_reset_required; both callers (mfa_reset.go approval, server/admin reset_mfa_logic.go) pass the row they locked in the same transaction after refusing a blocked target on it",
+	"server/admin/recover_admin_logic.go:performRecoverAdminOpts": "locked:the offline recover-admin command locks the account row in its transaction and refuses a deliberately blocked state on the locked row before writing password_reset_required",
+}
+
+// plainSetAccountStateSkipDirs are the directory names the repository scan never
+// enters: VCS and scratch state, JS dependencies, fixtures, redproof worktrees.
+var plainSetAccountStateSkipDirs = []string{".git", ".scratch", "node_modules", "testdata", "web"}
+
+// plainSetAccountStateSources lists every non-test .go file of the repository
+// (absolute paths), minus plainSetAccountStateSkipDirs.
+func plainSetAccountStateSources(t testing.TB, root string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != root && (slices.Contains(plainSetAccountStateSkipDirs, d.Name()) || strings.HasPrefix(d.Name(), ".redproof-")) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			out = append(out, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // plainSetAccountStateSite is what the scan learns about one caller.
@@ -95,13 +134,20 @@ func plainSetAccountStateSites(t testing.TB, files []string, rel func(string) st
 	t.Helper()
 	var out []plainSetAccountStateSite
 	for _, path := range files {
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if !bytes.Contains(src, []byte("SetAccountState(")) {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, src, 0)
 		if err != nil {
 			t.Fatalf("parse %s: %v", path, err)
 		}
 		for _, d := range f.Decls {
 			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
+			if !ok || fd.Body == nil || fd.Name.Name == "SetAccountState" {
 				continue
 			}
 			calls, locks, constStates := 0, false, true
@@ -146,14 +192,21 @@ func isAccountStateConst(e ast.Expr) bool {
 	return false
 }
 
-// TestPlainSetAccountState_EveryCallerIsClassified: every core family caller of
+// TestPlainSetAccountState_EveryCallerIsClassified: every repository caller of
 // the plain SetAccountState is in plainSetAccountStateCallers with a class its
 // body supports, and every row is still a caller.
 func TestPlainSetAccountState_EveryCallerIsClassified(t *testing.T) {
 	g := guardrules.Rollout(t)
-	sites := plainSetAccountStateSites(t, coreFamilySources(t), srcpath.CoreFamilyRel)
+	files := plainSetAccountStateSources(t, srcpath.RepoRoot())
+	// The repository walk must still see every core family file (ADR-121 R5).
+	for _, f := range coreFamilySources(t) {
+		if !slices.Contains(files, f) {
+			t.Fatalf("the repository scan misses core family file %s: a skip rule is too wide", srcpath.CoreFamilyRel(f))
+		}
+	}
+	sites := plainSetAccountStateSites(t, files, srcpath.CoreFamilyRel)
 	if len(sites) == 0 {
-		t.Fatal("found no plain SetAccountState caller in the core family (setAccountStateInTx is one): the scan is broken")
+		t.Fatal("found no plain SetAccountState caller in the repository (setAccountStateInTx is one): the scan is broken")
 	}
 	for _, f := range plainSetAccountStateFindings(sites, plainSetAccountStateCallers) {
 		g.Errorf("%s", f)
@@ -237,5 +290,37 @@ func Conditional(ctx context.Context, tx storage.Storage, u *models.User) error 
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("scan = %+v, want %+v", got, want)
+	}
+}
+
+// TestPlainSetAccountState_RepositoryScanFixture: the repository scan finds a
+// caller outside the core family (a new server/admin command) and reports it
+// unclassified, never treats a forwarding SetAccountState method as a caller, and
+// leaves out _test.go files and the skipped directories.
+func TestPlainSetAccountState_RepositoryScanFixture(t *testing.T) {
+	root := t.TempDir()
+	caller := "package admin\n\nfunc unsuspend(ctx context.Context, tx storage.Storage, u *models.User) error {\n\treturn tx.SetAccountState(ctx, u.ID, u.AccountState, time.Now())\n}\n"
+	writeTree(t, root, map[string]string{
+		"server/admin/unsuspend.go":          caller,
+		"server/admin/unsuspend_test.go":     caller,
+		"testdata/planted.go":                caller,
+		"web/node_modules/x/planted.go":      caller,
+		"internal/faultstorage/forwarder.go": "package faultstorage\n\nfunc (w *W) SetAccountState(ctx context.Context, id uint, s string, at time.Time) error {\n\treturn w.real.SetAccountState(ctx, id, s, at)\n}\n",
+	})
+	rel := func(p string) string {
+		r, err := filepath.Rel(root, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.ToSlash(r)
+	}
+	sites := plainSetAccountStateSites(t, plainSetAccountStateSources(t, root), rel)
+	want := []plainSetAccountStateSite{{Site: "server/admin/unsuspend.go:unsuspend"}}
+	if !slices.Equal(sites, want) {
+		t.Fatalf("scan = %+v, want %+v", sites, want)
+	}
+	got := plainSetAccountStateFindings(sites, map[string]string{})
+	if len(got) != 1 || !strings.Contains(got[0], "server/admin/unsuspend.go:unsuspend calls the plain SetAccountState and is not in") {
+		t.Fatalf("findings = %q, want the unclassified server/admin caller", got)
 	}
 }

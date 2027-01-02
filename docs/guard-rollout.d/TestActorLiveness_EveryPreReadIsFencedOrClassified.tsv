@@ -1,0 +1,1 @@
+TestActorLiveness_EveryPreReadIsFencedOrClassified	internal/core/guards	#6341	new registry of requireActorActive/requireInviterActive callers (ACCOUNT-STATE-TAILS-1, review F2): each re-checks the actor in its transaction, delegates to a function that does, or is classified; report-only until the first green nightly on main.
