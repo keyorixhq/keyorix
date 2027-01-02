@@ -49,10 +49,28 @@ func ParseRolloutRow(name string, data []byte) (RolloutRow, error) {
 	if want := strings.TrimSuffix(filepath.Base(name), ".tsv"); r.Test != want {
 		return RolloutRow{}, fmt.Errorf("%s: test column %q must match the file name %q", name, r.Test, want)
 	}
-	if !strings.HasPrefix(r.Test, "Test") || r.Package == "" || !strings.HasPrefix(r.IntroducedBy, "#") || strings.TrimSpace(r.Reason) == "" {
-		return RolloutRow{}, fmt.Errorf("%s: test must start with Test, package and reason must be set, introduced_by must be #NNNN", name)
+	if !strings.HasPrefix(r.Test, "Test") || r.Package == "" || !isPRRef(r.IntroducedBy) || strings.TrimSpace(r.Reason) == "" {
+		return RolloutRow{}, fmt.Errorf("%s: test must start with Test, package and reason must be set, introduced_by must be #NNNN (a PR number, not #0000)", name)
 	}
 	return r, nil
+}
+
+// isPRRef reports whether s is "#" followed by digits only, at least one of them non-zero.
+func isPRRef(s string) bool {
+	digits, ok := strings.CutPrefix(s, "#")
+	if !ok || digits == "" {
+		return false
+	}
+	nonZero := false
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return false
+		}
+		if c != '0' {
+			nonZero = true
+		}
+	}
+	return nonZero
 }
 
 // Rollout returns the testing.TB a repo-wide guard must report its findings
