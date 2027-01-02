@@ -142,8 +142,7 @@ func IsCorruptError(err error) bool {
 	// The driver's error code first: the text of an open error carries the
 	// file's path, and a path containing "malformed" must not make a permission
 	// or missing-file error look like damage.
-	var se *sqlite.Error
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*sqlite.Error](err); ok {
 		code := se.Code() & 0xff // the primary result code
 		return code == sqliteCorrupt || code == sqliteNotADB
 	}

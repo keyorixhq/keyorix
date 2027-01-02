@@ -1,8 +1,9 @@
 - **INV-STORAGE-periodic-sqlite-integrity-check** A running SQLite server checks its file with
   `PRAGMA integrity_check` every `storage.database.integrity_check_interval` (default 168h, 0 is
   off, below 1h refused; first run one hour after start, or one interval if shorter), off the
-  request path, and a finding never stops it. `sqliteintegrity.CheckTableByTable` reads the file
-  first (skipped, and logged, when it is larger than free memory), then runs
+  request path, and a finding never stops it. `sqliteintegrity.CheckTableByTable` runs, in the
+  server process, with `Options{NoPreRead: true}` (no separate read of the file, which would drop
+  the process's SQLite file locks; `admin validate` keeps the pre-read), then runs
   `integrity_check(<table>)` for sqlite_schema and every table, each in its own read on its own
   read-only connection (`mode=ro`, `query_only`), with a pause between tables; it gives up, as
   "gave up" and never as a pass, when the `-wal` grows by more than 64 MB during one table; a second
@@ -17,6 +18,7 @@
   `TestCheckWatchingWAL_InterruptsARunningRead`, `TestCheckTableByTable_StopsOnCancel`,
   `TestCheckTableByTable_NeverTwoAtOnce`, `TestTableByTable_WhatThePerTableFormCovers`;
   `server` `TestRunSQLiteIntegrityCheck_*`,
+  `TestRunSQLiteIntegrityCheck_KeepsTheProcessSQLiteLocks`,
   `TestSQLiteIntegrityCheck_RealBinary_DamageFoundAndSecretsStillServed` (real binary: damage in
   one table found on the live file while a stored secret is still read back and a new one
   written); `internal/config` `TestEffectiveSQLiteIntegrityCheckInterval`. **Not covered**: pages

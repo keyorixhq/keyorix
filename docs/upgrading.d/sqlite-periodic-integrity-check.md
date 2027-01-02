@@ -7,9 +7,10 @@ request that read it.
 
 What changes for you:
 
-- Once a week the server reads the whole file (sequentially, about 2 s per GB on an SSD) unless it
-  is larger than the free memory, then checks it one table at a time with pauses in between. Disk
-  reads go up for that time; requests are not blocked.
+- Once a week the server checks the file one table at a time with pauses in between. It does not
+  read the whole file first (that would drop SQLite's file locks held by the server process), so
+  the check reads each table through SQLite. Disk reads go up for that time; requests are not
+  blocked.
 - New log lines start with `SQLite integrity check:`. A finding is an `ERROR:` line naming the
   table; the server keeps running.
 - New authenticated metrics `keyorix_sqlite_integrity_check_last_result`,
