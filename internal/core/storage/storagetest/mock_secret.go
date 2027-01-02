@@ -238,8 +238,8 @@ func (m *MockStorage) GetLatestSecretVersion(ctx context.Context, secretID uint)
 }
 
 // PruneSecretVersions removes nothing: a mock project has no version limit.
-func (m *MockStorage) PruneSecretVersions(_ context.Context, _ uint, _ int) (int64, error) {
-	return 0, nil
+func (m *MockStorage) PruneSecretVersions(_ context.Context, _ uint, _ int) (int64, int, error) {
+	return 0, 0, nil
 }
 
 func (m *MockStorage) SetSecretCertNotAfter(ctx context.Context, secretID uint, notAfter *time.Time) error {

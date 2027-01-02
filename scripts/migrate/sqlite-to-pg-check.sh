@@ -32,12 +32,15 @@
 #      POPULATED target against plain and `--overwrite-existing` restores (rows and the sha256 of
 #      every key file unchanged), then `--overwrite-existing` on an empty target completes.
 #
-# Usage (needs a PostgreSQL the script may fill: two EMPTY databases, URLs in files so
-# the password never travels on a command line):
+# Usage (needs a PostgreSQL the script may fill: THREE databases, two of them EMPTY, URLs in
+# files so the password never travels on a command line; the script takes no arguments and
+# has no --help, it reads exactly these three variables and stops at once if one is unset):
 #   MIGRATE_PG_DSN_FILE=a.txt MIGRATE_PG_DSN_FILE2=b.txt MIGRATE_PG_DSN_FILE3=c.txt \
 #     [DRILL_SERVER_BIN=... DRILL_CLI_BIN=...] scripts/migrate/sqlite-to-pg-check.sh
-#   A (target of the migration), B (target of the restart-after-kill leg), C (a
-#   throwaway database a dynamic-secret config points at).
+#   MIGRATE_PG_DSN_FILE   A: EMPTY, target of the migration
+#   MIGRATE_PG_DSN_FILE2  B: EMPTY, target of the restart-after-kill, refusal and overwrite legs
+#   MIGRATE_PG_DSN_FILE3  C: any database (it need not be empty), a throwaway the
+#                         dynamic-secret config points at
 #   MIGRATE_AUDIT_EVENTS=10000   number of recent audit events to seed (>= 10000)
 #   DRILL_KEEP=1                 keep the work area (see scripts/drills/lib.sh)
 # --keep-credentials on every restore: this check compares every table's checksum and reuses the
@@ -777,6 +780,11 @@ populated_target_legs() {
             if [ -n "$flags" ]; then
                 grep -q -- '--replace-existing-data' "$log" \
                     || { cat "$log" >&2; fail "the --overwrite-existing refusal does not name --replace-existing-data"; }
+            else
+                # a plain restore must be refused BECAUSE the database holds tables (restore_postgres.go
+                # refuseNonEmptyPostgresTarget), not for an unrelated reason such as a bad DSN
+                grep -qE 'already has .* table' "$log" \
+                    || { cat "$log" >&2; fail "the plain-restore refusal does not say the target already has tables (instance $inst)"; }
             fi
             mc "$pop" table-sums >"$DRILL_DIR/pop-after.sums" || fail "table-sums after the refusal"
             cmp -s "$DRILL_DIR/pop-before.sums" "$DRILL_DIR/pop-after.sums" \

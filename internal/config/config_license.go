@@ -20,6 +20,11 @@ type LicenseConfig struct {
 	// at most licenseverify.MaxGraceHours (2160, 90 days): a larger value is clamped to it
 	// with a WARNING (LICENSE-CLOCK-FIX-1, N3 (b)); it never refuses the start.
 	GraceHours int `yaml:"grace_hours"`
+	// BundleDest, when set, is the directory `keyorix bundle import --dest` stages update
+	// bundles into. The server then never judges the licence below the signed release date of
+	// the last import recorded there, when that record verifies; a record that is missing or
+	// does not verify leaves the build date as the floor, with a WARNING (SECREVIEW-TAILS-JAN01-1).
+	BundleDest string `yaml:"bundle_dest"`
 }
 
 // LicenseGrace returns the configured post-expiry grace window, defaulting to 14 days and

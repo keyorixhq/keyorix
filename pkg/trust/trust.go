@@ -256,17 +256,21 @@ func (r *KeyRegistry) RaiseTimeFloor(floor time.Time) {
 // past its validity end (by the verifier's clock, UTC, never earlier than the time floor), or
 // a bad signature all return an error.
 func (r *KeyRegistry) Verify(purpose Purpose, keyID string, message, sig []byte) error {
-	return r.verifyAlg(purpose, keyID, AlgEd25519, message, sig)
+	return r.verifyAlg(purpose, keyID, AlgEd25519, message, sig, time.Time{})
 }
 
 // verifyAlg is Verify for a signature that names alg. alg must be the algorithm of the
 // trusted key (ErrAlgorithmMismatch otherwise); the check that runs is chosen by the key.
-func (r *KeyRegistry) verifyAlg(purpose Purpose, keyID, alg string, message, sig []byte) error {
+// Validity ends are judged no earlier than at (zero: no such bound), as for the floor.
+func (r *KeyRegistry) verifyAlg(purpose Purpose, keyID, alg string, message, sig []byte, at time.Time) error {
 	r.mu.RLock()
 	key, ok := r.keys[purpose][keyID]
 	noKeysForPurpose := len(r.keys[purpose]) == 0
-	floor := r.floor
+	floor, atSet := r.floor, false
 	r.mu.RUnlock()
+	if at.After(floor) {
+		floor, atSet = at.UTC(), true
+	}
 	if noKeysForPurpose {
 		return fmt.Errorf("%w (%s)", ErrNoKeys, purpose)
 	}
@@ -276,8 +280,11 @@ func (r *KeyRegistry) verifyAlg(purpose Purpose, keyID, alg string, message, sig
 	if now := r.now().UTC(); !key.expires.IsZero() && !maxTime(now, floor).Before(key.expires) {
 		atFloor := ""
 		if now.Before(floor) {
-			atFloor = fmt.Sprintf(" (judged at the time floor %s: this host's clock reads earlier, it may have been set back)",
-				floor.Format(time.RFC3339))
+			judgedAt := "the time floor " + floor.Format(time.RFC3339)
+			if atSet {
+				judgedAt = floor.Format(time.RFC3339) + ", the time the signed content is judged at"
+			}
+			atFloor = fmt.Sprintf(" (judged at %s: this host's clock reads earlier, it may have been set back)", judgedAt)
 		}
 		return fmt.Errorf("%w: key-id %q (%s) was trusted until the end of %s UTC%s",
 			ErrKeyExpired, keyID, purpose, key.expires.AddDate(0, 0, -1).Format(validUntilLayout), atFloor)

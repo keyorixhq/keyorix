@@ -11,7 +11,8 @@
   Guard: `server/http/list_endpoints_query_count_test.go` `TestListSecrets_QueryCountDoesNotGrowWithRows`,
   `TestAuditLogs_QueryCountDoesNotGrowWithActors`, `TestUsersList_QueryCountDoesNotGrowWithPageSize`,
   `TestProjectAccessReview_QueryCountDoesNotGrowWithSecrets`, `TestSecretsInventoryCSV_QueryCountDoesNotGrowWithOwners`,
-  `TestMachineAuditReport_QueryCountDoesNotGrowWithIdentities`.
+  `TestMachineAuditReport_QueryCountDoesNotGrowWithIdentities`,
+  `internal/core/secret_acl_folder_walk_test.go` `TestCollectFolderDescendants_QueriesPerLevelNotPerFolder`
+  (an ACL folder grant's tree is read in one query per level, not per folder).
   `annotateShareViewSecrets` decides the page's secret readability with `AuthorizeSecretsBatch`
   (INV-CORE-batch-secret-authz-equals-per-row).
-  **Not covered**: `collectFolderDescendants` lists children per folder of an ACL grant.

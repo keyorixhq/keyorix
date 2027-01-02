@@ -247,6 +247,8 @@ var logSamples = []logSample{
 	{"setup link, upper case", "/AUTH/SETUP/" + sampleSetupToken, "-", "/AUTH/SETUP/[MASKED]", "-"},
 	{"setup token hidden behind a later consume", "/auth/setup/" + sampleSetupToken + "/auth/setup/consume", "-", "/auth/setup/[MASKED]", "-"},
 	{"setup consume (token in the body)", "/auth/setup/consume", "https://kx.example/auth/setup/" + sampleSetupToken, "/auth/setup/consume", "https://kx.example/auth/setup/[MASKED]"},
+	{"setup describe (token in the body)", "/auth/setup/describe", "-", "/auth/setup/describe", "-"},
+	{"setup token hidden behind a later describe", "/auth/setup/" + sampleSetupToken + "/auth/setup/describe", "-", "/auth/setup/[MASKED]", "-"},
 	{"OIDC callback", "/auth/sso/okta/callback?code=" + sampleCode + "&state=" + sampleState, "https://idp.example/authorize?client_id=kx", "/auth/sso/okta/callback?[MASKED]", "https://idp.example/authorize?client_id=kx"},
 	{"OIDC callback, state first", "/auth/sso/okta/callback?state=" + sampleState + "&code=" + sampleCode, "-", "/auth/sso/okta/callback?[MASKED]", "-"},
 	{"OIDC callback, error and state only", "/auth/sso/okta/callback?error=access_denied&state=" + sampleState, "-", "/auth/sso/okta/callback?[MASKED]", "-"},
@@ -442,8 +444,8 @@ func runChecker(conf string) []string {
 // The checker must fail on the configs it exists to refuse, not only pass on the
 // shipped one: the pre-D-W3 format, a greedy setup rule (masks only the LAST
 // /auth/setup/ and logs the token before it), a consume exemption that is not
-// anchored (lets "/auth/setup/<token>/auth/setup/consume" through), and a map that
-// is defined but not used by the log format.
+// anchored (lets "/auth/setup/<token>/auth/setup/consume" through), the same for the
+// describe exemption, and a map that is defined but not used by the log format.
 func TestAccessLogMaskChecker_CatchesWeakConfigs(t *testing.T) {
 	shipped, err := os.ReadFile(filepath.Join("..", "web", "nginx.conf"))
 	if err != nil {
@@ -465,6 +467,7 @@ func TestAccessLogMaskChecker_CatchesWeakConfigs(t *testing.T) {
 		{"raw $request in the format", mutate(`"$request_method $keyorix_log_uri $server_protocol"`, `"$request"`), "logs $request"},
 		{"greedy setup rule", mutate(`"~*^([^?]*?/auth/+setup/+)"`, `"~*^([^?]*/auth/+setup/+)"`), "carries a bearer value"},
 		{"unanchored consume rule", mutate(`"~*^((https?://[^/?]*)?/+auth/+setup/+consume/*)$"`, `"~*^([^?]*/auth/+setup/+consume/*)$"`), "carries a bearer value"},
+		{"unanchored describe rule", mutate(`"~*^((https?://[^/?]*)?/+auth/+setup/+describe/*)$"`, `"~*^([^?]*/auth/+setup/+describe/*)$"`), "carries a bearer value"},
 		{"no code/state rule", mutate(`(code|state|[a-z_]*token)=`, `(nothing)=`), "carries a bearer value"},
 		{"map not used by the format", mutate(`"$request_method $keyorix_log_uri $server_protocol"`, `"$request_method $request_uri $server_protocol"`), "logs $request_uri"},
 	}

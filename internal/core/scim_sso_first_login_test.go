@@ -256,9 +256,17 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 		require.NoError(t, c.storage.SetAccountState(ctx, u.ID, AccountSuspended, time.Now()))
 
 		session, _, err := h.login("okta|sus", "sus@x.io")
-		require.EqualError(t, err, "account suspended", "the refusal is the account-state gate, not a lookup or storage failure")
+		// SSO-SUSPENDED-LINK-1: the account was never linked, so the login is refused
+		// before any bind with the unknown-identity text, not the account-state text.
+		require.EqualError(t, err, SSOMsgNoAccountMatches, "an inactive never-linked account is refused as unknown")
+		require.ErrorIs(t, err, ErrSSOEmailLinkInactiveRefused, "the refusal is the inactive-account gate, not a lookup or storage failure")
 		assert.Nil(t, session)
 		assert.Equal(t, AccountSuspended, accountStateOf(t, c, u.ID))
+		after, err := c.storage.GetUser(ctx, u.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "ext-sus", after.ExternalID, "no binding is written to an inactive account")
+		assert.Empty(t, after.SSOProvider)
+		assert.Empty(t, after.SSOSubject)
 	})
 
 	t.Run("deprovisioned scim user stays blocked", func(t *testing.T) {
@@ -267,9 +275,17 @@ func runSCIMSSOFirstLoginSuite(t *testing.T, inner storage.Storage) {
 		require.Equal(t, AccountDeprovisioned, accountStateOf(t, c, u.ID))
 
 		session, _, err := h.login("okta|gone", "gone@x.io")
-		require.EqualError(t, err, "account suspended", "the refusal is the account-state gate, not a lookup or storage failure")
+		// SSO-SUSPENDED-LINK-1: the account was never linked, so the login is refused
+		// before any bind with the unknown-identity text, not the account-state text.
+		require.EqualError(t, err, SSOMsgNoAccountMatches, "an inactive never-linked account is refused as unknown")
+		require.ErrorIs(t, err, ErrSSOEmailLinkInactiveRefused, "the refusal is the inactive-account gate, not a lookup or storage failure")
 		assert.Nil(t, session)
 		assert.Equal(t, AccountDeprovisioned, accountStateOf(t, c, u.ID))
+		after, err := c.storage.GetUser(ctx, u.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "ext-gone", after.ExternalID, "no binding is written to an inactive account")
+		assert.Empty(t, after.SSOProvider)
+		assert.Empty(t, after.SSOSubject)
 	})
 
 	t.Run("scim user first SAML login clears pending_first_login", func(t *testing.T) {

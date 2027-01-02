@@ -309,11 +309,35 @@ func evaluate(token string, reg *trust.KeyRegistry, deploymentID string, grace t
 	if strings.TrimSpace(token) == "" {
 		return Status{State: StateNone, Reason: "no license installed — running the community baseline"}
 	}
+	// at is the time the licence is judged at: the host clock, or mark - ClockMarkSkew when
+	// the clock is further behind the mark than that. It is never earlier than the clock, so
+	// it can only bring expiry forward, never push it back.
+	at, clockNote := now, ""
+	if !mark.IsZero() && now.Before(mark.Add(-ClockMarkSkew)) {
+		at = mark.Add(-ClockMarkSkew)
+		clockNote = fmt.Sprintf("WARNING: this host's clock (%s) is more than a day behind the latest time this deployment has recorded (%s): the clock is wrong or was set back, so the license is judged at %s; correct the clock (if the recorded time itself is wrong, see keyorix-server admin license-clock-reset)",
+			now.UTC().Format(time.RFC3339), mark.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339))
+	}
+	// The floor is not stored in the database (F3): a clock earlier than the binary it runs in
+	// is wrong whatever the mark says, so it is judged at the floor.
+	if !c.Floor.IsZero() && at.Before(c.Floor) {
+		at = c.Floor.UTC()
+		source := c.FloorSource
+		if source == "" {
+			source = "the time floor"
+		}
+		clockNote = fmt.Sprintf("WARNING: this host's clock (%s) is earlier than %s (%s): the clock is wrong or was set back, so the license is judged at %s; correct the clock",
+			now.UTC().Format(time.RFC3339), source, at.Format(time.RFC3339), at.Format(time.RFC3339))
+	}
+
 	payload, set, err := parseToken(token)
 	if err != nil {
 		return Status{State: StateInvalid, Reason: err.Error()}
 	}
-	if _, err := reg.VerifySet(trust.PurposeLicense, payload, set); err != nil {
+	// The signing key is judged at the same time as the licence (SECREVIEW-TAILS-JAN01-1): a
+	// clock set back behind the mark or the floor must not bring back a key that has expired
+	// by then, any more than the licence itself.
+	if _, err := reg.VerifySetAt(trust.PurposeLicense, payload, set, at); err != nil {
 		return Status{State: StateInvalid, Reason: "signature: " + err.Error()}
 	}
 	lic, err := parsePayload(payload)
@@ -340,27 +364,6 @@ func evaluate(token string, reg *trust.KeyRegistry, deploymentID string, grace t
 			base.Reason = fmt.Sprintf("license is bound to deployment %q, not this deployment", lic.DeploymentID)
 			return base
 		}
-	}
-
-	// at is the time the licence is judged at: the host clock, or mark - ClockMarkSkew when
-	// the clock is further behind the mark than that. It is never earlier than the clock, so
-	// it can only bring expiry forward, never push it back.
-	at, clockNote := now, ""
-	if !mark.IsZero() && now.Before(mark.Add(-ClockMarkSkew)) {
-		at = mark.Add(-ClockMarkSkew)
-		clockNote = fmt.Sprintf("WARNING: this host's clock (%s) is more than a day behind the latest time this deployment has recorded (%s): the clock is wrong or was set back, so the license is judged at %s; correct the clock (if the recorded time itself is wrong, see keyorix-server admin license-clock-reset)",
-			now.UTC().Format(time.RFC3339), mark.UTC().Format(time.RFC3339), at.UTC().Format(time.RFC3339))
-	}
-	// The floor is not stored in the database (F3): a clock earlier than the binary it runs in
-	// is wrong whatever the mark says, so it is judged at the floor.
-	if !c.Floor.IsZero() && at.Before(c.Floor) {
-		at = c.Floor.UTC()
-		source := c.FloorSource
-		if source == "" {
-			source = "the time floor"
-		}
-		clockNote = fmt.Sprintf("WARNING: this host's clock (%s) is earlier than %s (%s): the clock is wrong or was set back, so the license is judged at %s; correct the clock",
-			now.UTC().Format(time.RFC3339), source, at.Format(time.RFC3339), at.Format(time.RFC3339))
 	}
 
 	if !lic.IssuedAt.IsZero() && at.Before(lic.IssuedAt.Add(-issuedAtSkew)) {

@@ -361,7 +361,10 @@ func (s *eclStore) GetUser(_ context.Context, id uint) (*models.User, error) {
 	if a == nil {
 		return nil, userNotFound()
 	}
-	if s.claimed && id == s.preClaim.id {
+	// The re-read faults model the read after the bind's transaction; bindSSOOwner's
+	// own read inside that transaction (SSO-SUSPENDED-LINK-1) sees its own write and
+	// is not faulted here (an error there rolls the bind back, as eclFaultCommitErr).
+	if s.claimed && !s.inTx && id == s.preClaim.id {
 		if s.fire(eclFaultReadErr) {
 			return nil, errors.New("eclaim: injected read error after the claim")
 		}

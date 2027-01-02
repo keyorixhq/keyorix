@@ -63,6 +63,7 @@ main is the backstop for anything this misses.
 """
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -177,7 +178,42 @@ def full_reason(changed, base, head):
     return None
 
 
+def cached_json(name, compute):
+    """compute() memoized in $SELECT_AFFECTED_CACHE_DIR, when that is set.
+
+    Unset (CI, every real run): compute() runs, nothing is read or written. The
+    scripts/ci tests set it to a directory of their own for the life of one test
+    binary, because they run this script a hundred times against one unchanged
+    checkout and `go list ./...` plus the leg table cost seconds each time. The
+    caller owns the claim that the tree does not change while the directory is
+    in use; the key includes cwd and $PWD, so a checkout reached through a
+    symlink never reads the entry of the resolved path."""
+    d = os.environ.get("SELECT_AFFECTED_CACHE_DIR")
+    if not d:
+        return compute()
+    key = hashlib.sha256(f"{name}\0{os.getcwd()}\0{os.environ.get('PWD', '')}".encode()).hexdigest()[:24]
+    path = os.path.join(d, f"{name}-{key}.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        pass
+    value = compute()
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(value, fh)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return value
+
+
 def load_packages():
+    return cached_json("go-list", _load_packages)
+
+
+def _load_packages():
     # go derives its working directory from $PWD when that names the current
     # directory, so a checkout reached through a symlink (macOS: /tmp is
     # /private/tmp) makes `go list` report Dir under the link while
@@ -341,6 +377,10 @@ def module_go_files(root):
 
 
 def leg_packages():
+    return cached_json("legs", _leg_packages)
+
+
+def _leg_packages():
     script = 'source scripts/ci-test-legs.sh; for l in $(all_leg_names); do echo "== $l"; pkgs_for_leg "$l"; done'
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
     legs, cur = {}, None
