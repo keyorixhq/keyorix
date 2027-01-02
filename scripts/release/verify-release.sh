@@ -40,6 +40,11 @@
 # tag unreachable) always exits 2, because the openssl checks alone accept a self-signed
 # certificate (they prove nothing about who signed). Only --skip-images/--skip-charts
 # take signatures out of scope, and the summary then says SCOPE REDUCED.
+#
+# The Sigstore bundle check (release.signature.bundle) needs cosign >= 2.4.0 (verify-blob reads
+# the protobuf bundle from there on), and >= 2.6.0 with --trusted-root (older cosign still loads
+# the trust root over the network from the Sigstore TUF mirror). Without such a cosign, or without
+# the bundle, the check is a SKIP; with --require-bundle (the RC-gate mode) it is a FAIL.
 set -u -o pipefail
 export LC_ALL=C
 
@@ -70,6 +75,7 @@ ALLOW_SKIP=0
 COMMIT=""
 COSIGN_ARGS=""
 TRUSTED_ROOT="" # --trusted-root: Sigstore trusted root for the bundle check (cosign --trusted-root)
+REQUIRE_BUNDLE=0 # --require-bundle: release.signature.bundle must run and pass; its SKIPs become FAILs
 SELF_TEST=0
 TAG=""
 CURL_TIMEOUT=${KVR_CURL_TIMEOUT:-900} # per request; the binaries are tens of MB each
@@ -120,7 +126,15 @@ Options:
                         checksums.txt.sigstore.json --trusted-root FILE), so cosign
                         does not fetch the trust root itself. The bundle holds the
                         Rekor proof; releases up to v0.97.0 have no bundle, so for
-                        them this check is a SKIP
+                        them this check is a SKIP. With FILE the bundle check is
+                        offline: the signature, the Fulcio certificate chain and
+                        the Rekor inclusion proof in the bundle are checked against
+                        FILE, and Rekor is not queried. Needs cosign >= 2.6.0
+                        (older cosign still fetches the trust root from TUF)
+  --require-bundle      the RC-gate mode: release.signature.bundle must PASS. A
+                        missing bundle, no cosign or a cosign too old for the
+                        bundle check (< 2.4.0, or < 2.6.0 with --trusted-root) is
+                        a FAIL instead of a SKIP. Every other check is unchanged
   --no-cosign|--no-gh   behave as if the tool were not installed
   --check-blockers      maintainers, before tagging: also run the release gate
                         (open "release-blocker" issues are a FAIL; see below)
@@ -140,6 +154,16 @@ list that cannot be obtained is a SKIP (exit 2): unknown is not a pass.
 
 Needs cosign >= 3 for the image and chart signature checks (older cosign cannot
 see their referrer signatures: those checks are SKIPped, exit 2, not FAILed).
+
+What runs offline: with the assets in --assets-dir, --offline and --trusted-root,
+the checksums, the SBOM listing, the openssl consistency checks and the bundle check
+need no network. The .sig/.pem check (release.signature.cosign) needs the Rekor log,
+and the image, chart, CI-run and attestation checks need the registry or GitHub.
+The bundle check on its own, exactly as this script runs it:
+  cosign verify-blob --new-bundle-format --bundle checksums.txt.sigstore.json \
+    --trusted-root trusted_root.json \
+    --certificate-identity https://github.com/OWNER/NAME/.github/workflows/release.yml@refs/tags/TAG \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
 
 Environment: REGISTRY_USER/REGISTRY_PASSWORD (only for a mirror that needs
 read credentials), GITHUB_TOKEN (rate limit only), KVR_CURL_TIMEOUT (seconds).
@@ -179,12 +203,19 @@ have_cosign() { [ "$NO_COSIGN" = 0 ] && have cosign; }
 # cannot be parsed (a dev build); then the image/chart checks are attempted anyway.
 COSIGN_VERSION=""
 COSIGN_MAJOR=""
+COSIGN_MINOR=""
 COSIGN_OLD_SKIPS=0
 COSIGN_MIN_MAJOR=3
+# the bundle check (check_bundle): verify-blob reads the protobuf bundle from cosign v2.4.0
+# (sigstore/cosign#3796); with --trusted-root, cosign before v2.6.0 still loads the trust root
+# from the Sigstore TUF mirror (fixed by sigstore/cosign#4347), which an air-gapped host cannot reach
+COSIGN_BUNDLE_MIN=2.4
+COSIGN_BUNDLE_TROOT_MIN=2.6
 detect_cosign() {
   have_cosign || return 0
   COSIGN_VERSION=$(cosign version 2>&1 | sed -n 's/^GitVersion:[[:space:]]*//p' | head -n 1)
   COSIGN_MAJOR=$(printf '%s\n' "$COSIGN_VERSION" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\)\.[0-9][0-9]*.*/\1/p')
+  COSIGN_MINOR=$(printf '%s\n' "$COSIGN_VERSION" | sed -n 's/^v\{0,1\}[0-9][0-9]*\.\([0-9][0-9]*\).*/\1/p')
   if [ -z "$COSIGN_MAJOR" ]; then
     log "  cosign version not recognised (${COSIGN_VERSION:-no output}): assuming it can read referrer signatures"
   else
@@ -193,9 +224,23 @@ detect_cosign() {
   if ! cosign_reads_referrers; then
     log "  NOTE: cosign $COSIGN_VERSION is older than v3: checksums.txt can be verified, but the image and chart signature checks will be SKIPped (precondition, not a failure). Install cosign >= 3."
   fi
+  if ! cosign_reads_bundle; then
+    log "  NOTE: cosign $COSIGN_VERSION is older than v$(bundle_cosign_min).0: the Sigstore bundle check cannot run$([ "$REQUIRE_BUNDLE" = 1 ] && printf ' (a FAIL with --require-bundle)'). Install cosign >= 3."
+  fi
 }
 # cosign_reads_referrers: false only for a cosign known to be older than v3
 cosign_reads_referrers() { [ -z "$COSIGN_MAJOR" ] || [ "$COSIGN_MAJOR" -ge "$COSIGN_MIN_MAJOR" ]; }
+# bundle_cosign_min: the cosign MAJOR.MINOR the bundle check needs with the options given
+bundle_cosign_min() { if [ -n "$TRUSTED_ROOT" ]; then echo "$COSIGN_BUNDLE_TROOT_MIN"; else echo "$COSIGN_BUNDLE_MIN"; fi; }
+# cosign_reads_bundle: false only for a cosign known to be older than bundle_cosign_min; a version
+# that cannot be parsed (a dev build) is attempted, as for the referrer checks, and cosign decides
+cosign_reads_bundle() {
+  local want maj min
+  want=$(bundle_cosign_min)
+  maj=${want%%.*} min=${want#*.}
+  if [ -z "$COSIGN_MAJOR" ] || [ -z "$COSIGN_MINOR" ]; then return 0; fi
+  [ "$COSIGN_MAJOR" -gt "$maj" ] || { [ "$COSIGN_MAJOR" -eq "$maj" ] && [ "$COSIGN_MINOR" -ge "$min" ]; }
+}
 
 # cosign_too_old ID: the precondition message for an image/chart signature check
 cosign_too_old() {
@@ -667,12 +712,19 @@ check_signature() {
 # --new-bundle-format --bundle). It holds the signature, the certificate and the Rekor entry with its
 # inclusion proof, so with --trusted-root cosign has everything it needs locally. Same pinned identity
 # and issuer as release.signature.cosign, and verified over the same private copy of checksums.txt.
+# With --require-bundle (the RC gate, always a release made after the bundle) every way this check
+# can fail to run is a FAIL: a candidate without a verified bundle is not signed off.
 check_bundle() {
   local id=release.signature.bundle
   local want_id="https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG"
+  local run="cosign verify-blob --new-bundle-format --bundle $BUNDLE${TRUSTED_ROOT:+ --trusted-root $TRUSTED_ROOT} --certificate-identity $want_id --certificate-oidc-issuer $ISSUER checksums.txt"
   if ! fetch_asset "$BUNDLE"; then
     if [ -f "$WORK/act.assets" ] && grep -qxF "$BUNDLE" "$WORK/act.assets"; then
       fail $id "$BUNDLE is attached to the release but could not be downloaded"
+      return 1
+    fi
+    if [ "$REQUIRE_BUNDLE" = 1 ]; then
+      fail $id "no $BUNDLE and --require-bundle: every release after v0.97.0 publishes it (release.yml), so this candidate is incomplete or not the one release.yml made"
       return 1
     fi
     skip $id "no $BUNDLE: a release made before the bundle (v0.97.0 and earlier) has only .sig/.pem (release.signature.cosign); nothing to verify with --trusted-root"
@@ -699,7 +751,26 @@ check_bundle() {
       ;;
   esac
   if ! have_cosign; then
-    sig_skip $id "cosign not installed (or --no-cosign): $BUNDLE NOT verified. Run: cosign verify-blob --new-bundle-format --bundle $BUNDLE${TRUSTED_ROOT:+ --trusted-root $TRUSTED_ROOT} --certificate-identity $want_id --certificate-oidc-issuer $ISSUER checksums.txt"
+    if [ "$REQUIRE_BUNDLE" = 1 ]; then
+      fail $id "cosign not installed (or --no-cosign) and --require-bundle: $BUNDLE NOT verified. Install cosign >= 3 and run: $run"
+      return 1
+    fi
+    sig_skip $id "cosign not installed (or --no-cosign): $BUNDLE NOT verified. Run: $run"
+    return 0
+  fi
+  if ! cosign_reads_bundle; then
+    local why
+    why="cosign $COSIGN_VERSION is older than v$(bundle_cosign_min).0"
+    if [ -n "$TRUSTED_ROOT" ]; then
+      why="$why, which --trusted-root needs (older cosign still fetches the trust root from the Sigstore TUF mirror)"
+    else
+      why="$why, the first cosign whose verify-blob reads the Sigstore protobuf bundle"
+    fi
+    if [ "$REQUIRE_BUNDLE" = 1 ]; then
+      fail $id "$why, and --require-bundle: $BUNDLE NOT verified. Install cosign >= 3 and run: $run"
+      return 1
+    fi
+    sig_skip $id "$why: $BUNDLE NOT verified (precondition, not a failure). Install cosign >= 3 and run: $run"
     return 0
   fi
   log "  cosign verify-blob --bundle $BUNDLE checksums.txt"
@@ -1343,7 +1414,15 @@ case $sub in
   verify-blob)
     if [ -n "$bundle" ]; then
       # the protobuf bundle: cosign 2.x reads it only with --new-bundle-format; the bundle names its signer
-      # and the digest it signed (fakeSelftest), a blob with other bytes or another identity is refused
+      # and the digest it signed (fakeSelftest), a blob with other bytes or another identity is refused.
+      # Like the real cosign, verify-blob reads it from v2.4.0 (older: an unknown flag), and with
+      # --trusted-root a cosign before v2.6.0 still fetches the trust root from TUF (no network here)
+      case "${FAKE_COSIGN_VERSION-v3.0.6}" in
+        v1.* | v2.[0-3].*) echo "Error: unknown flag: --new-bundle-format" >&2; exit 1 ;;
+        v2.[45].*)
+          if [ -n "$troot" ]; then echo "Error: fake cosign: updating the local TUF metadata: no network" >&2; exit 1; fi
+          ;;
+      esac
       if [ "$nbf" != 1 ] || [ ! -s "$bundle" ] || [ ! -f "$last" ]; then
         echo "Error: fake cosign: verify-blob --bundle needs --new-bundle-format, a bundle and the blob" >&2
         exit 1
@@ -1754,6 +1833,53 @@ self_test() {
   st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +cosign not installed .*Run: cosign verify-blob --new-bundle-format --bundle checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/' 1
   st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED: 2 cosign signature check' 1
 
+  log "self-test 13c/20: --require-bundle (RC gate): a verified bundle PASSes; bad signature, wrong identity, no bundle, no cosign and a cosign too old for the bundle FAIL; without it the last three are signature SKIPs"
+  local rb=(--require-bundle --skip-images --skip-charts)
+  PATH="$WORK/st/bin:$PATH" st_run rb-pass 2 "${base[@]}" "${rb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^PASS +release\.signature\.bundle +checksums\.txt\.sigstore\.json: checksums\.txt signed by https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 ' 1
+  st_count "$ST_OUT" '^FAIL ' 0
+  # the other legs are unchanged by the flag: the .sig/.pem and checksum checks still run and PASS
+  st_expect "$ST_OUT" PASS release.signature.cosign
+  st_expect "$ST_OUT" PASS release.checksums.binaries
+  PATH="$WORK/st/bin:$PATH" st_run rb-badsig 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/bundle-sum/assets" --fixtures "$WORK/st/bundle-sum/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign verify-blob --bundle checksums\.txt\.sigstore\.json FAILED' 1
+  st_count "$ST_OUT" 'the bundle does not sign this blob' 1
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN=fail st_run rb-cosignfail 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_expect "$ST_OUT" FAIL release.signature.bundle
+  PATH="$WORK/st/bin:$PATH" st_run rb-id 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/bundle-id/assets" --fixtures "$WORK/st/bundle-id/fx" v9.9.9
+  st_expect "$ST_OUT" FAIL release.signature.bundle
+  st_count "$ST_OUT" 'none of the expected identities matched' 1
+  # no bundle: the pre-bundle SKIP of 13b becomes a FAIL; release.assets is not the check that reports it
+  PATH="$WORK/st/bin:$PATH" st_run rb-none 1 "${base[@]}" "${rb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +no checksums\.txt\.sigstore\.json and --require-bundle' 1
+  st_count "$ST_OUT" '^FAIL ' 1
+  st_expect "$ST_OUT" PASS release.signature.cosign
+  # no cosign: a SKIP with the command to run (13b: bundle-nocosign), a FAIL with --require-bundle
+  st_run rb-nocosign 1 "${base[@]}" "${rb[@]}" --no-cosign --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign not installed \(or --no-cosign\) and --require-bundle: checksums\.txt\.sigstore\.json NOT verified\. Install cosign >= 3 and run: cosign verify-blob --new-bundle-format --bundle checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/' 1
+  # cosign older than v2.4.0 cannot read the protobuf bundle at all: a signature SKIP that says so, never
+  # covered by --allow-skip and never attempted (it would FAIL on a good release); a FAIL with --require-bundle
+  : >"$WORK/st/cosign-old.log"
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.2.4 FAKE_COSIGN_LOG="$WORK/st/cosign-old.log" st_run bundle-old 2 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +cosign v2\.2\.4 is older than v2\.4\.0, the first cosign whose verify-blob reads the Sigstore protobuf bundle: .*NOT verified \(precondition, not a failure\)\. Install cosign >= 3' 1
+  st_count "$ST_OUT" '^SIGNATURES NOT VERIFIED: 1 cosign signature check' 1
+  st_expect "$ST_OUT" PASS release.signature.cosign
+  st_count "$WORK/st/cosign-old.log" '^verify-blob .*--bundle' 0
+  st_count "$WORK/st/cosign-old.log" '^verify-blob --certificate' 1
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.2.4 st_run rb-old 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign v2\.2\.4 is older than v2\.4\.0, .*and --require-bundle' 1
+  # cosign 2.5.2 (what release.yml signs with) verifies the bundle, but with --trusted-root it would still
+  # fetch the trust root from TUF: a SKIP (FAIL with --require-bundle) that names the reason; v2.6.0 PASSes
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.5.2 st_run bundle-252 2 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_expect "$ST_OUT" PASS release.signature.bundle
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.5.2 st_run bundle-252-tr 2 "${base[@]}" "${sb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +cosign v2\.5\.2 is older than v2\.6\.0, which --trusted-root needs \(older cosign still fetches the trust root from the Sigstore TUF mirror\)' 1
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.5.2 st_run rb-252-tr 1 "${base[@]}" "${rb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign v2\.5\.2 is older than v2\.6\.0, .*and --require-bundle' 1
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.6.0 st_run rb-260-tr 2 "${base[@]}" "${rb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_expect "$ST_OUT" PASS release.signature.bundle
+  st_count "$ST_OUT" '^FAIL ' 0
+
   log "self-test 14/20: REGISTRY_USER/REGISTRY_PASSWORD go to the registry only, GITHUB_TOKEN to api.github.com only, both never on a command line"
   st_fake_curl
   : >"$WORK/st/curl.log"
@@ -2073,6 +2199,7 @@ while [ $# -gt 0 ]; do
       [ -n "${2:-}" ] || { usage >&2; die "--trusted-root needs FILE"; }
       [ -f "$2" ] && [ -r "$2" ] || die "--trusted-root $2 is not a readable file"
       TRUSTED_ROOT=$2; shift 2 ;;
+    --require-bundle) REQUIRE_BUNDLE=1; shift ;;
     --no-cosign) NO_COSIGN=1; shift ;;
     --no-gh) NO_GH=1; shift ;;
     --check-blockers) CHECK_BLOCKERS=1; shift ;;

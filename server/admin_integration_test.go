@@ -537,7 +537,7 @@ func TestAdminGuard_RefusesWhileServerRunning_ThenForceOverrides(t *testing.T) {
 	if out, err := runAdmin(t, bin, dir, env, "init", "--config", "./keyorix.yaml", "--certificates", "private-ca", "--root-key", "discard"); err != nil {
 		t.Fatalf("admin init failed: %v\n%s", err, out)
 	}
-	port := pinFreeHTTPPort(t, dir)
+	pinFreeHTTPPort(t, dir)
 	adminEncryptionInit(t, bin, dir, env)
 	// encryption init creates keys/kek.salt and keys/dek.key and diagnose
 	// derives the KEK from them -- required before the real server below can pass its own
@@ -555,19 +555,11 @@ func TestAdminGuard_RefusesWhileServerRunning_ThenForceOverrides(t *testing.T) {
 	// process on a loaded runner can bind it before the server does (runs
 	// 45061522316, 46065151857: "failed to bind HTTP listener", the server
 	// exits and the presence poll waits out its 30 s). That is the harness's
-	// port choice failing, not the guard under test: re-pin and boot again, at
-	// most serverBootAttempts times. Any other boot failure fails at once.
-	const serverBootAttempts = 3
-	for attempt := 1; ; attempt++ {
-		if startGuardedServer(t, bin, dir, serverEnv) {
-			break
-		}
+	// port choice failing, not the guard under test: bootRetryingBind re-pins
+	// and boots again. Any other boot failure fails at once.
+	if _, bound := bootRetryingBind(t, dir, func() (string, bool) { return startGuardedServer(t, bin, dir, serverEnv) }); !bound {
 		logBytes, _ := os.ReadFile(filepath.Join(dir, "server.log"))
-		if attempt == serverBootAttempts || !strings.Contains(string(logBytes), "failed to bind HTTP listener") {
-			t.Fatalf("expected the server to acquire the presence lock and bind its HTTP listener within the deadline (boot attempt %d of %d); server log:\n%s", attempt, serverBootAttempts, logBytes)
-		}
-		t.Logf("boot attempt %d: the pinned HTTP port %s was taken before the server bound it; re-pinning", attempt, port)
-		port = repinHTTPPort(t, dir, port)
+		t.Fatalf("expected the server to acquire the presence lock and bind its HTTP listener within the deadline; server log:\n%s", logBytes)
 	}
 
 	out, err := runAdmin(t, bin, dir, env, "migrate", "--config", "./keyorix.yaml")
@@ -591,8 +583,8 @@ func TestAdminGuard_RefusesWhileServerRunning_ThenForceOverrides(t *testing.T) {
 
 // startGuardedServer boots the server binary in dir (log in dir/server.log)
 // and reports whether it acquired the presence lock and bound its HTTP
-// listener, each within 30 s. A server that did not is killed before
-// returning, so the caller may boot another.
+// listener, each within 30 s, with the server's log. A server that did not is
+// killed before returning, so the caller may boot another.
 //
 // It polls internal/serverguard.ProbeRunning DIRECTLY (in-process, no
 // subprocess) rather than shelling out to an admin command: any admin
@@ -604,12 +596,13 @@ func TestAdminGuard_RefusesWhileServerRunning_ThenForceOverrides(t *testing.T) {
 // instead of waiting, which can kill the server this test is trying to
 // observe. ProbeRunning touches only the NEW presence lock this task
 // adds, so it cannot collide with either pre-existing lock.
-func startGuardedServer(t *testing.T, bin, dir string, env []string) bool {
+func startGuardedServer(t *testing.T, bin, dir string, env []string) (string, bool) {
 	t.Helper()
 	serverCmd := exec.Command(bin)
 	serverCmd.Dir = dir
 	serverCmd.Env = env
-	logFile, err := os.Create(filepath.Join(dir, "server.log"))
+	logPath := filepath.Join(dir, "server.log")
+	logFile, err := os.Create(logPath)
 	if err != nil {
 		t.Fatalf("create server log: %v", err)
 	}
@@ -631,26 +624,18 @@ func startGuardedServer(t *testing.T, bin, dir string, env []string) bool {
 	}
 	if !waitForPresence(t, probeCfg, 30) {
 		stop()
-		return false
+		logBytes, _ := os.ReadFile(logPath) //nolint:gosec // test-generated path
+		return string(logBytes), false
 	}
 	// The presence lock is taken BEFORE the HTTP listener is bound, and the
 	// dial in waitForPresence succeeds against whatever process holds the port,
 	// so a server that is about to fail its bind can look up. Wait for the
 	// server's own verdict on the bind.
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		logBytes, _ := os.ReadFile(filepath.Join(dir, "server.log"))
-		switch {
-		case strings.Contains(string(logBytes), "HTTP server listening on"):
-			return true
-		case strings.Contains(string(logBytes), "failed to bind HTTP listener"):
-			stop()
-			return false
-		}
-		time.Sleep(50 * time.Millisecond)
+	log, bound := awaitBound(logPath, 0, nil, 30*time.Second)
+	if !bound {
+		stop()
 	}
-	stop()
-	return false
+	return log, bound
 }
 
 // repinHTTPPort moves the server in dir from HTTP port old (an earlier

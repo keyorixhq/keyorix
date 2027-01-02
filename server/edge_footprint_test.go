@@ -123,6 +123,39 @@ func buildReleaseServer(t *testing.T, platform, profile string) (string, int64) 
 	return out, st.Size()
 }
 
+// webUIDistBytes is the total size of the files under server/webui/dist, the one
+// input of the binary size that is not the Go source: the repo commits a
+// placeholder page, release-dry-run embeds the built UI. It is reported next to
+// the measured size so a row crossed by the dist and a row crossed by code growth
+// can be told apart from the log alone.
+func webUIDistBytes(t *testing.T) int64 {
+	t.Helper()
+	// Recursive ReadDir rather than a tree walk: this scans one directory, not
+	// the repository root, and scripts/ci/guardinputs reads a walk next to the
+	// repo-root helper as "reads every tracked file".
+	var sum func(dir string) int64
+	sum = func(dir string) int64 {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("measuring server/webui/dist: %v", err)
+		}
+		var total int64
+		for _, e := range entries {
+			if e.IsDir() {
+				total += sum(filepath.Join(dir, e.Name()))
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				t.Fatalf("measuring server/webui/dist: %v", err)
+			}
+			total += info.Size()
+		}
+		return total
+	}
+	return sum(filepath.Join(findServerRepoRoot(t), "server", "webui", "dist"))
+}
+
 func TestEdgeFootprint_BinarySize(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the server")
@@ -145,10 +178,11 @@ func TestEdgeFootprint_BinarySize(t *testing.T) {
 				if !has || b.maxBinary == 0 {
 					t.Fatalf("no binary-size budget for %s %s in scripts/edge/footprint-budget.tsv (measured %d bytes): add a row ~20%% above the measured value", platform, profile, size)
 				}
-				t.Logf("binary %s %s: %d bytes (budget %d)", platform, profile, size, b.maxBinary)
+				dist := webUIDistBytes(t)
+				t.Logf("binary %s %s: %d bytes (budget %d), embedded web UI dist: %d bytes", platform, profile, size, b.maxBinary, dist)
 				if size > b.maxBinary {
-					t.Errorf("%s %s binary is %d bytes, over the budget of %d. If the growth is intended, raise the row in scripts/edge/footprint-budget.tsv in the same PR and say why; otherwise find what linked in",
-						platform, profile, size, b.maxBinary)
+					t.Errorf("%s %s binary is %d bytes, over the budget of %d (embedded web UI dist: %d bytes; the committed placeholder is about 1 KB, a built UI adds about 1.7 MB, so the same commit measures differently with and without it). If the growth is intended, raise the row in scripts/edge/footprint-budget.tsv in the same PR and say why; otherwise find what linked in",
+						platform, profile, size, b.maxBinary, dist)
 				}
 			})
 		}
@@ -209,20 +243,38 @@ func TestEdgeFootprint_IdleRSS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(bin) //nolint:gosec // this suite's own binary
-	cmd.Dir, cmd.Env = dir, append(env, "KEYORIX_CONFIG_PATH=./keyorix.yaml")
-	logf, err := os.Create(filepath.Join(dir, "server.log"))
-	if err != nil {
-		t.Fatal(err)
+	// The port is free only until something else binds it: a bind failure of the
+	// child moves the config to a fresh port and starts it again.
+	var cmd *exec.Cmd
+	var exited chan struct{}
+	logPath := filepath.Join(dir, "server.log")
+	port, bound := bootRetryingBind(t, dir, func() (string, bool) {
+		logf, err := os.Create(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = logf.Close() }()
+		c := exec.Command(bin) //nolint:gosec // this suite's own binary
+		c.Dir, c.Env = dir, append(append([]string{}, env...), "KEYORIX_CONFIG_PATH=./keyorix.yaml")
+		c.Stdout, c.Stderr = logf, logf
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		cmd, exited = c, done
+		go func() { _ = c.Wait(); close(done) }()
+		t.Cleanup(func() { _ = c.Process.Kill(); <-done })
+		log, ok := awaitBound(logPath, 0, done, 45*time.Second)
+		if !ok {
+			_ = c.Process.Kill()
+			<-done
+		}
+		return log, ok
+	})
+	if !bound {
+		log, _ := os.ReadFile(logPath) //nolint:gosec // test path
+		t.Fatalf("server exited or never bound before becoming healthy:\n%s", log)
 	}
-	defer func() { _ = logf.Close() }()
-	cmd.Stdout, cmd.Stderr = logf, logf
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	defer func() { _ = cmd.Process.Kill(); <-exited }()
 
 	deadline := time.Now().Add(45 * time.Second)
 	healthy := false

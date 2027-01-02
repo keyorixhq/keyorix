@@ -859,7 +859,14 @@ check "--check-result refuses a result that has no airgap.server leg" "$rc"
 mkdir -p "$WORK/busy" && : >"$WORK/busy/health"
 python3 -m http.server 18494 --bind 127.0.0.1 --directory "$WORK/busy" >/dev/null 2>&1 &
 busy_pid=$!
-sleep 1
+# Wait until the busy server really answers (a fixed sleep lost to a slow python start on a
+# loaded machine: the gate then saw a free port and started its own server on it).
+busy_up=0
+for _ in $(seq 1 60); do
+    if curl --noproxy '*' -fsS -m 2 -o /dev/null "http://127.0.0.1:18494/health" 2>/dev/null; then busy_up=1; break; fi
+    sleep 0.5
+done
+[ "$busy_up" -eq 1 ] || echo "  the busy-port stand-in never answered /health on 127.0.0.1:18494 within 30 s"
 gate airgap-busy RC_GATE_AIRGAP_PORT=18494 -- "$CAND" "$PREV"
 kill "$busy_pid" 2>/dev/null || true
 wait "$busy_pid" 2>/dev/null || true

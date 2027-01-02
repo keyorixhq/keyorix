@@ -119,6 +119,7 @@ expiry_reminders.lead_days
 expiry_reminders.schedule
 jit_access_expiry.enabled
 jit_access_expiry.schedule
+license.bundle_dest
 license.deployment_id
 license.grace_hours
 license.path
@@ -200,6 +201,12 @@ security.recovery_one_time_password_ttl
 security.require_mfa
 security.require_transport_tls
 server.access_log.on_sink_stall
+server.admission.enabled
+server.admission.export_max_in_flight
+server.admission.max_in_flight
+server.admission.max_wait
+server.admission.max_waiting
+server.admission.retry_after_seconds
 server.certificates.acme.directory_url
 server.certificates.acme.eab_hmac_key_file
 server.certificates.acme.eab_key_id_file

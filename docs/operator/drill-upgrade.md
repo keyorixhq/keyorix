@@ -12,8 +12,8 @@ the other's:
 
 | Target | From -> to | What it proves |
 |---|---|---|
-| `scripts/drills/upgrade.sh` (this drill) | Any two releases you give it; the last recorded published hop is v0.97.0 -> main (v0.96.3 -> v0.97.0 before it) | Real binaries, SQLite or PostgreSQL, seeded data, audit chain, old-binary refusal on a raised schema epoch |
-| `make e2e-smoke-upgrade` | The previous minor's last patch (`defaultUpgradeFromReleaseTag`, v0.97.0 today) -> the build at HEAD | The API smoke sweep on a database the previous release created and HEAD migrated in place |
+| `scripts/drills/upgrade.sh` (this drill) | Any two releases you give it; the recorded published hops are v0.96.3 -> v0.97.0 and v0.97.0 -> main | Real binaries, SQLite or PostgreSQL, seeded data, audit chain, old-binary refusal on a raised schema epoch |
+| `make e2e-smoke-upgrade` | The previous minor's last patch (the tag in `defaultUpgradeFromReleaseTag`; v0.97.0 until a later release moves it) -> the build at HEAD | The API smoke sweep on a database the previous release created and HEAD migrated in place |
 
 `KEYORIX_E2E_UPGRADE_FROM_TAG` points `make e2e-smoke-upgrade` at another
 release, but `UPGRADING.md` §1a allows no skipped minor, so a tag older than the
@@ -98,9 +98,10 @@ v0.96.1 to main, SQLite and PostgreSQL 16: every check passed. The new binary
 logged the audit index rebuild on PostgreSQL and (PostgreSQL only) the
 `audit durability: standard` line described in `UPGRADING.md` §6c. The v0.96.1
 binary started on the migrated data (the two releases shared schema epoch 2).
-That run predates the floor. Main now records schema epoch 10 with compatibility floor 3
-(`UPGRADING.md` §6q; the epoch grows with releases, `internal/storage/factory_schema_epoch.go`
-has the current value), so a v0.96.x binary must refuse in step 5.
+That run predates the floor. Main now records schema epoch 21 with compatibility floor 16
+(`UPGRADING.md` §6q, §6zzo, §6zzp; v0.97.0 itself is epoch 10, floor 3; the epoch grows with
+releases, `internal/storage/factory_schema_epoch.go` has the current value), so a v0.96.x
+binary must refuse in step 5.
 
 Re-run against main `ecd5ce7c1` (2026-10-22, e2e VM), SQLite and PostgreSQL 16, with the
 `keyorix-server` binaries taken from the published v0.96.1 and v0.96.3 images: all four
@@ -155,7 +156,8 @@ Result: every check passed, ending `UPGRADE DRILL PASSED`. The rollback leg:
     ok: post-upgrade write is absent: the recovery point is the pre-upgrade backup
 ```
 
-The main database records DEK rotation protocol 5, the v0.97.0 binary implements 2, so the in-place
+The main database of that run (`da6f67caf`) recorded DEK rotation protocol 4 (main records 5 today,
+`internal/encryption/rotation_protocol.go`); the v0.97.0 binary implements 2, so the in-place
 restore is refused even with all three flags. The same drill with the script as it was before the
 rollback leg handled that (`7f29fc1e2`) ends `DRILL FAILED: admin restore of the pre-upgrade backup
 with the old binary failed`, with the populated-database refusal as the cause.
@@ -304,7 +306,11 @@ Sigstore trust root was not reachable from the machine used. Run it from a conne
 [verifying-releases.md](verifying-releases.md) step 1; until then treat these assets as
 checked for integrity and for what the certificate claims, not for who signed.
 
-To repeat it (the drill needs the scripts of a checkout of main, which no tag contains):
+To repeat it (the drill needs the scripts of a checkout of main, which no tag contains).
+Both tags below are v0.97.0 or earlier, so they have no `checksums.txt.sigstore.json` and the
+`.sig`/`.pem` pair is their only signature. For a tag after v0.97.0 add
+`checksums.txt.sigstore.json` to the `for f in` list and also run the bundle check of
+[verifying-releases.md](verifying-releases.md) step 1 (`cosign verify-blob --new-bundle-format --bundle`):
 
 ```sh
 TAG=v0.97.0; OLD=v0.96.3; P=darwin_arm64; B=https://github.com/keyorixhq/keyorix/releases/download

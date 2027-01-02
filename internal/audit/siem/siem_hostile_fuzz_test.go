@@ -79,41 +79,68 @@ func hostileSIEMAcked(provider Provider, status int, body []byte, complete bool)
 }
 
 // hostileSIEMDelivered reports whether the client received the whole answer of
-// rec. The harness marks an exchange incomplete whenever a body-framing fault
-// fired, but a 204 has no body by definition: net/http ignores the announced
-// Content-Length for it, so a fault that fires after the headers (rst-after-
-// headers, rst-mid-body, close-after-headers) still leaves the client a whole,
-// empty 204. The same holds for a content-encoding the harness marks incomplete
-// (gzip-bomb, gzip-corrupt, gzip-label-raw) when no fault or frame is in play:
-// the harness writes no body for a 204, so the client has nothing to inflate.
-// Faults that stop the headers (hang, garbage, accept-close) do not qualify,
-// nor does any other status.
+// rec.
+//
+// Two semantics the next reader should not re-derive (issue #6435):
+//   - 204 / no body: Complete=false on a 204 says the harness WROTE a broken body
+//     framing or encoding, not that the client saw one. The client never reads a
+//     204 body, so the answer it holds is whole and empty. The webhook rule (any
+//     complete 2xx) acknowledges it and the forwarder may drop the event; Splunk and
+//     Datadog need a 200/202 with a body and keep it. Counting it incomplete makes
+//     the oracle report a drop that is really a delivery (O5/dropped-without-delivery).
+//   - cl-too-short: the declared Content-Length is shorter than the written body.
+//     On a non-204 status with a content-encoding the client's decoder hits the end
+//     of the short frame and fails, so the exchange is incomplete and must keep its
+//     spool entry; without an encoding (or with an unknown label) the client reads a
+//     self-consistent shorter body (Seen is that prefix) and the harness keeps
+//     Complete, so the acknowledgement rule judges the shorter body. On a 204 the
+//     Content-Length is ignored, so it never makes the answer incomplete.
+//
+// The harness marks an exchange incomplete whenever a body-framing fault,
+// frame or content-encoding fired, but a 204 has no body by definition and
+// net/http never reads one:
+//   - fixLength returns 0 for a 204 once the duplicate Content-Length check has
+//     passed, so a single Content-Length that is too long (cl-too-long) or too
+//     short (cl-too-short) is ignored;
+//   - readTransfer gives a chunked 204 NoBody, so every chunked frame, well-formed
+//     or broken (chunk-bad-size, chunk-huge-size, chunk-unterminated, te-and-cl,
+//     the giant chunk extension and trailer), is never parsed;
+//   - the transport wraps only a non-empty body in its gzip reader, so the
+//     encodings the harness marks incomplete (gzip-bomb, gzip-corrupt,
+//     gzip-label-raw) have nothing to inflate.
+//
+// A fault that fires after the headers (rst-after-headers, rst-mid-body,
+// close-after-headers) therefore still leaves the client a whole, empty 204, as
+// do a frame or an encoding without a fault (issue #6435: gzip-corrupt +
+// cl-too-short). slow-drip answers with its own well-formed Content-Length framing
+// and never writes the frame, so only the encoding can have made it incomplete.
+// Not whole: dup-cl without a fault, on any status (net/http rejects conflicting
+// Content-Length values before it looks at the status; the harness records it as
+// incomplete on every status, so Complete=false already answers it except on a 204,
+// where the dup-cl exclusion below is what keeps it out), faults that stop the
+// headers (hang, garbage, tls-alert, accept-close, partial-headers-hang), and any
+// other status.
 func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
 	if rec.Complete {
 		return true
 	}
-	afterHeaders := p.Fault >= 1 && p.Fault <= 3 // faults[0..2], hostile/program.go
-	// Frames chunked, te-and-cl, close-delimited, chunk-ext-giant, header-giant and
-	// trailer-giant (frames[1,7,8,9,10,11], hostile/program.go) leave Complete untouched: they
-	// would count as whole without the encoding, so the encoding alone made the exchange
-	// incomplete and the client still read a whole 204.
-	// dup-cl is excluded: net/http rejects conflicting Content-Length even on a 204.
-	// slow-drip (faults[4]) answers with its own well-formed Content-Length framing and never
-	// writes the frame, so only the encoding can have made the exchange incomplete there too.
-	slowDrip := p.Fault == 5
-	encodingOnly := p.Enc > 0 && ((p.Fault == 0 && hostileFrameKeepsComplete(p.Frame)) || slowDrip)
-	return rec.Active && rec.Status == 204 && rec.Redirect == 0 && (afterHeaders || encodingOnly)
-}
-
-// hostileFrameKeepsComplete reports whether a hostile.Program frame (1-based, 0 = none) is one
-// the harness never marks incomplete on its own.
-func hostileFrameKeepsComplete(frame int) bool {
-	switch frame {
-	case 0, 2, 8, 9, 10, 11, 12:
+	if !rec.Active || rec.Status != 204 || rec.Redirect != 0 {
+		return false
+	}
+	switch {
+	case p.Fault >= 1 && p.Fault <= 3: // faults[0..2], hostile/program.go
 		return true
+	case p.Fault == 5: // slow-drip
+		return p.Enc > 0
+	case p.Fault == 0:
+		return (p.Enc > 0 || p.Frame > 0) && p.Frame != hostileFrameDupCL
 	}
 	return false
 }
+
+// hostileFrameDupCL is the 1-based hostile.Program frame index of dup-cl
+// (frames[3], hostile/program.go).
+const hostileFrameDupCL = 4
 
 func siemHostileRoutes(provider Provider) []hostile.Route {
 	st, body := siemPristine(provider)
@@ -259,8 +286,9 @@ func FuzzSIEMForwarderHostileEndpoint(f *testing.F) {
 	})
 }
 
-// TestSIEMHostileDeliveredRule pins hostileSIEMDelivered: only a 204 whose fault
-// fires after the headers counts as whole despite Complete=false.
+// TestSIEMHostileDeliveredRule pins hostileSIEMDelivered: only an active, unredirected 204 counts
+// as whole despite Complete=false, and only when a post-header fault, a frame other than dup-cl or
+// an encoding is what the harness marked incomplete.
 func TestSIEMHostileDeliveredRule(t *testing.T) {
 	rec := func(status int, complete bool) hostile.Served {
 		return hostile.Served{Active: true, Status: status, Complete: complete}
@@ -280,7 +308,15 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"204 gzip-label-raw encoding", rec(204, false), hostile.Program{Enc: 5}, true},
 		{"204 gzip-bomb encoding + te-and-cl frame", rec(204, false), hostile.Program{Enc: 2, Frame: 8}, true},
 		{"204 gzip-corrupt encoding + close-delimited frame", rec(204, false), hostile.Program{Enc: 3, Frame: 9}, true},
-		{"204 encoding + frame", rec(204, false), hostile.Program{Enc: 2, Frame: 1}, false},
+		{"204 gzip-bomb encoding + cl-too-long frame", rec(204, false), hostile.Program{Enc: 2, Frame: 1}, true},
+		{"204 gzip-corrupt encoding + cl-too-short frame (#6435)", rec(204, false), hostile.Program{Enc: 3, Frame: 3}, true},
+		{"204 chunk-bad-size frame, no encoding", rec(204, false), hostile.Program{Frame: 5}, true},
+		{"204 dup-cl frame, no encoding", rec(204, false), hostile.Program{Frame: 4}, false},
+		{"200 dup-cl frame", rec(200, false), hostile.Program{Frame: 4}, false},
+		{"200 dup-cl frame under slow-drip (frame not written)", rec(200, true), hostile.Program{Frame: 4, Fault: 5}, true},
+		{"200 gzip-corrupt encoding + cl-too-short frame", rec(200, false), hostile.Program{Enc: 3, Frame: 3}, false},
+		{"202 cl-too-short frame + gzip", rec(202, false), hostile.Program{Enc: 1, Frame: 3}, false},
+		{"204 inactive exchange", hostile.Served{Status: 204}, hostile.Program{Enc: 3, Frame: 3}, false},
 		{"204 gzip-corrupt encoding + dup-cl frame", rec(204, false), hostile.Program{Enc: 3, Frame: 4}, false},
 		{"204 gzip-label-raw encoding + slow-drip", rec(204, false), hostile.Program{Enc: 5, Fault: 5}, true},
 		{"204 gzip-bomb encoding + slow-drip + frame", rec(204, false), hostile.Program{Enc: 2, Fault: 5, Frame: 1}, true},
@@ -289,7 +325,12 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"200 gzip-bomb encoding", rec(200, false), hostile.Program{Enc: 2}, false},
 		{"204 hang", rec(204, false), hostile.Program{Fault: 4}, false},
 		{"204 garbage", rec(0, false), hostile.Program{Fault: 6}, false},
-		{"204 cl-too-long frame, no fault", rec(204, false), hostile.Program{Frame: 1}, false},
+		{"204 cl-too-long frame, no fault", rec(204, false), hostile.Program{Frame: 1}, true},
+		{"204 chunk-huge-size frame, no fault", rec(204, false), hostile.Program{Frame: 6}, true},
+		{"204 chunk-unterminated frame, no fault", rec(204, false), hostile.Program{Frame: 7}, true},
+		{"204 cl-too-long frame + hang", rec(204, false), hostile.Program{Frame: 1, Fault: 4}, false},
+		{"204 cl-too-long frame + redirect", hostile.Served{Active: true, Status: 204, Redirect: 1}, hostile.Program{Frame: 1, Redir: 1}, false},
+		{"200 cl-too-long frame", rec(200, false), hostile.Program{Frame: 1}, false},
 		{"200 rst-mid-body", rec(200, false), hostile.Program{Fault: 2}, false},
 		{"202 rst-mid-body", rec(202, false), hostile.Program{Fault: 2}, false},
 	} {

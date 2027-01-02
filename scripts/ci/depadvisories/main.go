@@ -655,10 +655,14 @@ const googlesourcePrefix = "https://go.googlesource.com/"
 func repoFor(cfg config, d dep, cache map[string]string) (string, string, error) {
 	if rest, ok := strings.CutPrefix(d.advPath, "github.com/"); ok {
 		parts := strings.Split(rest, "/")
-		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		if len(parts) < 2 {
 			return "", "malformed github.com module path", nil
 		}
-		return parts[0] + "/" + parts[1], "", nil
+		repo := validatedRepoTarget(parts[0], parts[1])
+		if repo == "" {
+			return "", "malformed github.com module path", nil
+		}
+		return repo, "", nil
 	}
 	key := d.advPath + "@" + d.version
 	if origin, ok := cache[key]; ok {
@@ -698,7 +702,10 @@ func originRepo(origin string) (string, string, error) {
 		return "", "the module proxy records no VCS origin for this version", nil
 	}
 	if name, ok := strings.CutPrefix(origin, googlesourcePrefix); ok && name != "" && !strings.Contains(name, "/") {
-		return "golang/" + name, "", nil
+		if repo := validatedRepoTarget("golang", name); repo != "" {
+			return repo, "", nil
+		}
+		return "", "", fmt.Errorf("unexpected go.googlesource.com origin URL %q", origin)
 	}
 	rest, ok := strings.CutPrefix(origin, "https://github.com/")
 	if !ok {
@@ -706,10 +713,32 @@ func originRepo(origin string) (string, string, error) {
 	}
 	rest = strings.TrimSuffix(rest, ".git")
 	parts := strings.Split(rest, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	if len(parts) != 2 {
 		return "", "", fmt.Errorf("unexpected GitHub origin URL %q", origin)
 	}
-	return parts[0] + "/" + parts[1], "", nil
+	repo := validatedRepoTarget(parts[0], parts[1])
+	if repo == "" {
+		return "", "", fmt.Errorf("unexpected GitHub origin URL %q", origin)
+	}
+	return repo, "", nil
+}
+
+// repoNamePart is the character set GitHub allows in an owner or repository name.
+var repoNamePart = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// validatedRepoTarget returns "owner/name" when both parts are GitHub owner/repository
+// names, else "". The result is spliced into the path of an API request that carries
+// the token (fetchAdvisories), and owner and name can come from the module proxy's
+// Origin.URL: a "." or ".." part, or a "?", "#", "%" or "/" in one, would point that
+// request at another API path than the repository's advisories. The host stays
+// cfg.api either way; this keeps the path the one the tool means to ask for.
+func validatedRepoTarget(owner, name string) string {
+	for _, p := range []string{owner, name} {
+		if p == "." || p == ".." || !repoNamePart.MatchString(p) {
+			return ""
+		}
+	}
+	return owner + "/" + name
 }
 
 // get fetches url and returns the body and the Link header. Any status other than 200
