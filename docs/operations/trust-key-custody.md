@@ -94,14 +94,31 @@ update-2026=<base64>@2028-06-30
   ([ADR-067](../adr-067-release-lifecycle-support-policy.md)): a key's validity end must lie
   after the end of the support period of every line built with it, plus the successor
   margin of rule 3 below. `2028-06-30` in the example above is an example, not a default.
-  Three machine-checked rules go with it, none built yet (until they are, the custodian
-  checks them by hand at issuance and at release):
-  1. the issuing tool refuses a licence whose `not_after` is later than its signing key's
-     validity end, so no licence outlives its key;
-  2. the release key gate refuses to build when a purpose has no key valid for the whole
-     support period of the line being built;
-  3. a release built within a fixed margin of a key's end must embed the successor key (the
-     margin is set when the rule is built).
+  Three machine-checked rules go with it. Rule 1 is built; rules 2 and 3 are not (until they
+  are, the custodian checks them by hand at release):
+  1. **Built.** The issuing tool refuses a licence whose `not_after` is later than its signing
+     key's validity end, so no licence outlives its key. `airgapkit license-issue` reads the
+     key's own line (`--key-file`, by default the licence key file in `deploy/trust/` (the file
+     is created with the first key), or `--key-line`), matched by `--key-id`, and calls `licenseverify.IssueChecked`, which applies
+     `licenseverify.CheckIssuePolicyForKey`. `--key-valid-until YYYY-MM-DD` only confirms the
+     line: a different date is refused. An absent or unreadable file, a key-id that is not in
+     it, a line with no date, an unparsable date, a key already past its end, and a private
+     key that is not the one on the line are each a refusal that names the reason. The
+     boundary is the binary's own: a licence is granting at its `not_after`, binaries refuse
+     the key from 00:00 UTC on the day after the date, so `not_after` must be strictly before
+     that instant (the last whole second of the end day passes, 00:00:00 UTC of the next day
+     is refused; the zone of `not_after` does not matter, it is compared as an instant). The
+     refusal names the key-id, its date, the requested `not_after`, and the two ways out (a
+     shorter term, or a successor key whose line ends later); on success the tool prints the
+     key's end and the margin in days. Only proof and test tokens signed with an embedded
+     test key may use `--no-key-end-check`, which prints a WARNING and is refused together
+     with `--deployment-id`, `--key-file`, `--key-line` and `--key-valid-until`. An
+     already-expired proof token (`--days -60`) passes against a live key like any licence
+     that ends early.
+  2. Not built. The release key gate refuses to build when a purpose has no key valid for the
+     whole support period of the line being built.
+  3. Not built. A release built within a fixed margin of a key's end must embed the
+     successor key (the margin is set when the rule is built).
   `deploy/trust/` holds no key yet.
 
 ## Shells and awk the gate runs under
