@@ -2,7 +2,21 @@
 
 ## Status
 
-Proposed.
+Accepted (decided 2026-12-31).
+
+Decisions as accepted on 2026-12-31:
+
+- **Decision 1** is accepted as amended below: a shared default bundle
+  (`identity_providers.ca_bundle_file`) plus a per-entry override, scoped to
+  identity-provider requests only. Built in OIDC-CA-BUNDLE-1.
+- **Decision 3** is pulled forward for **one** federated issuer: a static key
+  set read from a file (`jwks_file`), built in OIDC-STATIC-JWKS-1. The inline
+  JWK-in-config convenience is not part of it.
+- **Decisions 4, 5, 6, 8, 9 and 10** stay deferred.
+- **Decision 2** (mTLS to the IdP) and the rest of Shape B stay deferred.
+  Reopening trigger: a customer whose IdP is unreachable from Keyorix and
+  who needs federation.
+- Decisions 7 and 11 are unchanged by this record.
 
 ## Context
 
@@ -154,6 +168,51 @@ does not — Shape A still depends on a live TLS connection to something, even
 though that something is never the public internet.
 
 ## Decision 1 (Shape A): per-issuer CA bundle, not a global trust-store change
+
+**Amended 2026-12-31 (accepted form).** One setting for identity-provider
+requests, with a per-entry override:
+
+```yaml
+identity_providers:
+  ca_bundle_file: /etc/keyorix/ca/internal-ca.pem   # shared default; empty = system roots only
+oidc:
+  issuers:
+    - name: internal-keycloak
+      issuer: https://idp.internal.corp/realms/prod
+      jwks_uri: https://idp.internal.corp/realms/prod/protocol/openid-connect/certs
+      ca_bundle_file: /etc/keyorix/ca/other-ca.pem  # optional; replaces the default for this entry
+sso:
+  providers:
+    - name: corp
+      issuer: https://idp.internal.corp/realms/prod
+      ca_bundle_file: ""                            # empty: uses the shared default
+```
+
+- **Additive.** The bundle is added to the system roots and never replaces
+  them, so a public-CA IdP next to an on-prem one keeps working.
+- **Scope rule.** The bundle applies only to identity-provider requests:
+  OIDC discovery, the token (code exchange) request and the JWKS fetch of
+  `oidc.issuers[]` and OIDC `sso.providers[]` entries. It never applies to
+  connectors, webhooks and notification sinks, LDAP, SAML metadata or any
+  other outbound client; a test pins that a client built for another
+  purpose does not trust it. Each entry gets its own `*http.Client`, built
+  once at start-up.
+- **Why not a global trust-store change.** Adding a private CA to the OS
+  store, or replacing it via `SSL_CERT_FILE`, makes every outbound request
+  of the process trust that CA. A CA an operator trusts to vouch for their
+  IdP is not thereby trusted to vouch for a connector target or a webhook
+  receiver; widening it process-wide would let anyone who can get a
+  certificate from that CA impersonate any of those endpoints. Scoping the
+  pool to the IdP clients keeps the blast radius to the thing the operator
+  configured it for. The OS-store route stays documented as the
+  alternative, with that caveat.
+- **Empty means unchanged; bad means stop.** No bundle set leaves behaviour
+  as it was. An unreadable file, or one with no certificate, stops start-up
+  with an error naming the entry; a bad entry is never skipped silently.
+  `admin validate` / `--posture` print, per IdP, the bundle used and
+  whether the TLS chain verified.
+
+The original proposal follows.
 
 Add an optional per-issuer CA bundle to both the machine-federation
 (`OIDCIssuerConfig`) and human-SSO (`SSOProviderConfig`) config, e.g.:
@@ -516,6 +575,18 @@ restarted to pick that change up. A reader encountering this field without
 that context would reasonably assume it reflects current, live state, when
 it in fact reflects "as of the last boot." The field's own doc comment must
 say so, not just this ADR.
+
+## Prior art
+
+The Vault-family JWT/OIDC auth method takes a CA per endpoint
+(`oidc_discovery_ca_pem` for discovery, `jwks_ca_pem` for the key set), and
+Consul's JWT/OIDC auth methods do the same (`OIDCDiscoveryCACert`,
+`JWKSCACert`). Both also offer a static public-key set
+(`jwt_validation_pubkeys` / `JWTValidationPubKeys`) that excludes the
+discovery and key endpoint settings: configuring it together with an
+endpoint is refused. Decision 1 (a CA scoped to the IdP's endpoints) and
+Decisions 3 and 7 (a static key set, mutually exclusive with `jwks_uri`)
+follow the same split.
 
 ## Non-goals
 
