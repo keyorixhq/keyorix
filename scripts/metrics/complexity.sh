@@ -136,7 +136,7 @@ emit() { printf '%s\t%s\n' "$1" "$2" >> "$ROWS"; }
 
 log "measuring $LABEL ($SHA, $COMMIT_DATE); groups: $GROUPS_WANTED"
 log "exporting the ref to a temporary copy"
-git -C "$REPO" archive "$SHA" | tar -x -C "$WT"
+git -C "$REPO" archive "$SHA" | tar -x --exclude=.claude -C "$WT" # agent config is not measured; the session sandbox refuses to create files under .claude
 
 export GOFLAGS="-buildvcs=false" GOTELEMETRY=off
 goenv_hint() {

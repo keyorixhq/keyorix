@@ -2,7 +2,7 @@
 
 | File | What it is |
 |---|---|
-| [prometheus-alerts.yaml](prometheus-alerts.yaml) | Alert rules (`groups:`) across availability, audit, database, security, encryption, HA and background jobs |
+| [prometheus-alerts.yaml](prometheus-alerts.yaml) | Alert rules (`groups:`) across availability, audit, database, security, encryption, HA, background jobs and admission |
 | [runbook.md](runbook.md) | One section per alert: what it means, what to check, what to do. Every alert's `runbook_url` points here |
 | [grafana-dashboard.json](grafana-dashboard.json) | Grafana dashboard (import it; it asks for a Prometheus data source) |
 
@@ -66,6 +66,40 @@ The posture and tamper series are on the second job for the same reason: `keyori
 `/metrics` stops seeing these signals after this change. Series names are unchanged.
 
 `/metrics` is unauthenticated by default and must stay inside your network perimeter.
+
+### Admission alerts
+
+Only when `server.admission.enabled` is true (ADR-142); with the limit off the `keyorix_admission_*`
+series have no samples and none of these rules fires. A refused request is answered `503` with
+`Retry-After` (gRPC `Unavailable` with a `retry-after` trailer) and runs no handler, so a retry is safe:
+that is the designed overload answer, not a fault. The container journey for the limiter is still
+pending e2e VM. Thresholds are starting points, as literals in each `expr`. The dashboard row
+"Admission" shows in flight against the limit, waiting, refused by class and reason, and wait time.
+
+**`KeyorixAdmissionRefusing`** (warning, `for: 10m`). Refusals of `normal` or `export` requests above 0.1 per
+second per class. Config: `server.admission.max_in_flight`, `server.admission.export_max_in_flight`,
+`server.admission.retry_after_seconds` (`docs/configuration.d/server__admission__*.md`). Safe first action:
+find the slow dependency or add a replica; do not raise the limit past what the database serves.
+
+**`KeyorixAdmissionQueueFull`** (warning, `for: 5m`). Refusals with `reason="queue_full"`: the wait queue is at
+`server.admission.max_waiting`. No metric exports that cap, so the rule reads the refusal it causes. Config:
+`server.admission.max_waiting`, `server.admission.max_wait`, `server.admission.max_in_flight`. Safe first
+action: check whether in flight is at the limit (slow or undersized) before changing the queue.
+
+**`KeyorixAdmissionSaturated`** (warning, `for: 15m`). `normal` plus `export` in flight equals the `normal`
+limit, so the limiter is the bottleneck even if nothing is refused yet. Config:
+`server.admission.max_in_flight`, `server.admission.export_max_in_flight`. Safe first action: find out why
+requests are slow before changing a limit.
+
+**`KeyorixAdmissionExemptClassRefused`** (critical, no `for:`). A refusal was counted with a class other than
+`normal` or `export`. Narrowing and emergency requests are never refused by the admission limit and take no
+slot, however full it is, so an operator can always revoke access or use break-glass on an overloaded server
+(`INV-HTTP-admission-narrowing-emergency-never-refused`). The limiter cannot write such a series while that
+holds, so this is a tripwire for a broken invariant, not a load alert, and there is no knob. Safe first
+action: see the runbook section.
+
+`TestAdmissionMetrics_ReferencedNamesAreRegisteredInAdmission` (`internal/metricsdoc`) fails when an alert or
+dashboard query names a `keyorix_admission_*` series that `internal/admission` does not register.
 
 ## Using the rules
 

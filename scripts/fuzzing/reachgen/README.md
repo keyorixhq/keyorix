@@ -24,6 +24,12 @@ go build -o /tmp/reachgen ./scripts/fuzzing/reachgen/cmd/reachgen
 - `-out` writes one draft harness `.txt` per fuzzable, uncovered lead.
 - `-include-covered` keeps entries an existing Fuzz target already appears to
   cover (off by default).
+- `-json` writes every scanned entry (covered and uncovered, trusted and
+  untrusted -- `-md`/`-out`'s filtering does not apply here) as JSON, each with
+  its call sites' enclosing package/function. This is the input a downstream
+  reconciler (the shared SAST/DAST/fuzz target model, corobix-private
+  `docs/shared-findings-and-target-model.md`) joins against a call graph to
+  attach each lead's reachable HTTP/gRPC entry points and their auth state.
 
 ## How it ranks
 
