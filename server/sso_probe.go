@@ -34,15 +34,10 @@ func describeSSOFailure(err error) string {
 	return err.Error()
 }
 
-// probeJWKS fetches the JWKS the discovery document advertises, over the same
-// guarded client the IdP exchange uses, and checks it holds at least one key.
-// It reports reachability and trust only; token verification still goes through
-// core's own JWKS resolver.
-func probeJWKS(jwksURI string) error {
-	return probeJWKSWith(ssoIdPHTTPClient(), jwksURI)
-}
-
-// probeJWKSWith is probeJWKS over the provider's own client.
+// probeJWKSWith fetches the JWKS the discovery document advertises, over the
+// provider's own client (the one its code exchange uses), and checks it holds at
+// least one key. It reports reachability and trust only; token verification
+// still goes through core's own JWKS resolver.
 func probeJWKSWith(client *http.Client, jwksURI string) error {
 	// The real resolver refuses a plaintext non-loopback jwks_uri, so a probe
 	// that fetched it would report a provider as healthy that cannot log anyone in.
