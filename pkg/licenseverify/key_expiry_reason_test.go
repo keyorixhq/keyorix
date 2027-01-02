@@ -94,3 +94,27 @@ func TestEvaluateWithClock_KeyReasonUnchangedWithoutMark(t *testing.T) {
 		}
 	}
 }
+
+// TestGate_KeyExpiredAtMarkRefusedAndNamed: the server's path (Gate with SetClockMark) refuses
+// every feature for a licence whose signing key expired by the mark, however far the host clock
+// is set back, and its reason names the mark.
+func TestGate_KeyExpiredAtMarkRefusedAndNamed(t *testing.T) {
+	now := time.Now().UTC()
+	mark := now.Add(60 * 24 * time.Hour)
+	lic := License{Licensee: "ACME", Features: []string{FeatureAirgapUpdates},
+		IssuedAt: now.Add(-30 * 24 * time.Hour), NotAfter: now.Add(365 * 24 * time.Hour)}
+	token, reg := datedLicence(t, lic, now.Add(10*24*time.Hour))
+
+	g := NewGate(token, reg, "", DefaultGrace)
+	if !g.HasFeature(FeatureAirgapUpdates) {
+		t.Fatalf("premise: with no mark the key is in date, got %+v", g.Status())
+	}
+	g.SetClockMark(func() time.Time { return mark })
+	st := g.Status()
+	if g.HasFeature(FeatureAirgapUpdates) || st.State != StateInvalid {
+		t.Fatalf("key expired by the mark: state = %s (%s), want %s and no feature", st.State, st.Reason, StateInvalid)
+	}
+	if !strings.Contains(st.Reason, "latest time this deployment has recorded ("+mark.Format(time.RFC3339)+")") {
+		t.Fatalf("reason must name the mark: %q", st.Reason)
+	}
+}
