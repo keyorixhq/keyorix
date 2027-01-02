@@ -40,6 +40,7 @@ type testSigner struct {
 
 func newSigner(t *testing.T, dir string) testSigner {
 	t.Helper()
+	useFixedClock(t)
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +64,19 @@ func (s testSigner) line(id, validUntil string) string {
 	return l
 }
 
-func dayIn(days int) string { return time.Now().UTC().AddDate(0, 0, days).Format("2006-01-02") }
+// testNow is the fixed issue time every test here runs at; the tool reads it through issueNow, so no
+// test decides pass/fail by the calendar.
+var testNow = time.Date(2030, time.June, 15, 12, 0, 0, 0, time.UTC)
+
+// useFixedClock makes the tool issue at testNow for the rest of the test.
+func useFixedClock(t *testing.T) {
+	t.Helper()
+	old := issueNow
+	issueNow = func() time.Time { return testNow }
+	t.Cleanup(func() { issueNow = old })
+}
+
+func dayIn(days int) string { return testNow.AddDate(0, 0, days).Format("2006-01-02") }
 
 // stderrOf runs f with os.Stderr captured.
 func stderrOf(t *testing.T, f func()) string {
@@ -170,7 +183,7 @@ func TestLicenseIssue_RefusalNamesTheWaysOut(t *testing.T) {
 	if err == nil {
 		t.Fatal("accepted")
 	}
-	wantNotAfter := time.Now().UTC().AddDate(0, 0, 400).Format("2006-01-02")
+	wantNotAfter := dayIn(400)
 	for _, want := range []string{"license-test", end, wantNotAfter, "shorter", "successor"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("message lacks %q: %v", want, err)
@@ -201,7 +214,7 @@ func TestLicenseIssue_AcceptedTokenVerifiesUntilTheKeyEnds(t *testing.T) {
 	if err := reg.AddValidUntil(trust.PurposeLicense, ks[0].KeyID, ks[0].PublicKey, ks[0].ValidUntil); err != nil {
 		t.Fatal(err)
 	}
-	if st := licenseverify.Evaluate(string(tok), reg, "dep-1", time.Now(), 0); !st.HasFeature("airgap_updates") {
+	if st := licenseverify.Evaluate(string(tok), reg, "dep-1", testNow, 0); !st.HasFeature("airgap_updates") {
 		t.Fatalf("state %s (%s), want a granting licence", st.State, st.Reason)
 	}
 }

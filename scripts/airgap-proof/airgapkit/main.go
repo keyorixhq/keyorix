@@ -34,6 +34,9 @@ import (
 	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
+// issueNow is the issue time; tests replace it so they decide pass/fail without the calendar.
+var issueNow = func() time.Time { return time.Now().UTC() }
+
 func main() {
 	if len(os.Args) < 2 {
 		fail("usage: airgapkit bundle-build|license-issue [flags] (see the file header)")
@@ -135,7 +138,7 @@ func licenseIssue(args []string) error {
 	if *keyFile != "" && *keyLine != "" {
 		return fmt.Errorf("--key-file and --key-line are mutually exclusive")
 	}
-	now := time.Now().UTC()
+	now := issueNow()
 	lic := licenseverify.License{
 		Licensee:     *licensee,
 		Plan:         *plan,
@@ -245,7 +248,7 @@ func issueKey(keyFile, keyLine, keyID, confirm string) (trust.KeyInfo, error) {
 			keyFile = defaultKeyFile
 		}
 		var err error
-		if data, err = os.ReadFile(keyFile); err != nil {
+		if data, err = os.ReadFile(keyFile); err != nil { // #nosec G304 -- trust file named by the operator's --key-file flag
 			return trust.KeyInfo{}, fmt.Errorf("read key file %s: %w (name the file with --key-file or pass the line with --key-line; --no-key-end-check is for proof and test tokens only)", keyFile, err)
 		}
 	}
