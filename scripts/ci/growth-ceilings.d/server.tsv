@@ -1,1 +1,1 @@
-server	78	3	baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+server	79	3	raised 78 to measured 79 files (replica_heartbeat.go, #6330: the replica heartbeat is package main startup wiring called from main.go, it cannot move to a sub-package; no file headroom), before that baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)

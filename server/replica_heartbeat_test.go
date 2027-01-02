@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -32,8 +31,7 @@ func TestStartReplicaHeartbeat_RegistersThisReplica(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := core.NewKeyorixCore(store.NewLocalStorage(db))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	startReplicaHeartbeat(ctx, c)
 
