@@ -117,32 +117,74 @@ load() {
 		-out "$LOAD" -seed 20270102 -duration "$dur" 2>>"$ROOT/trial.log"
 }
 
+# step_at RATE measures one ramp step: CPU of server plus database, and from
+# the generator's minute lines of that step the mean latency and the requests
+# it could not send. Sets PCT, LAT and SAT.
+step_at() {
+	local rate=$1 c0 c1 n
+	load ramp "$rate" 20s # settle at the new rate
+	n=$(wc -l <"$LOAD/ramp/load-minutes.tsv")
+	c0=$(cpu_ns ramp)
+	load ramp "$rate" 60s
+	c1=$(cpu_ns ramp)
+	PCT=$(((c1 - c0) / 600000000))
+	read -r LAT SAT < <(tail -n +$((n + 1)) "$LOAD/ramp/load-minutes.tsv" | awk -F'\t' '
+		{ ok += $4; ms += $4 * $5; if (match($7, /saturated=[0-9]+/)) sat += substr($7, RSTART + 10, RLENGTH - 10) }
+		END { printf "%d %d\n", ok ? ms / ok : 0, sat }')
+}
+
 # ramp raises the rate on a throw-away server until server plus database use
-# KXT_TARGET_CPU percent of one core, and interpolates the rate for it.
+# KXT_TARGET_CPU percent of one core, and interpolates the rate for it. CPU is
+# not the only limit: a server whose audit commits or writes queue on the disk
+# stops keeping up well below the CPU target. A step is overloaded when the
+# generator could not send every request or the mean latency passed 100 ms and
+# ten times that of the first step; the heavy rate is then the highest step
+# that was not, refined by two halvings.
 ramp() {
-	local target=${KXT_TARGET_CPU:-55} rate=5 prev_rate=0 prev_pct=0 pct c0 c1
+	local target=${KXT_TARGET_CPU:-55} rate=5 lo=0 lo_pct=0 hi mid base=0 over
 	up ramp "$KXT_BIN"
 	: >"$ROOT/ramp.tsv"
+	overloaded() { ((SAT > 0 || (LAT > 100 && LAT > 10 * base))); }
+	record() {
+		printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$PCT" "$LAT" "$SAT" "$2" >>"$ROOT/ramp.tsv"
+		log "ramp: $1 rps -> ${PCT}% of one core, mean ${LAT} ms, not sent $SAT: $2"
+	}
 	while :; do
-		load ramp "$rate" 20s # settle at the new rate
-		c0=$(cpu_ns ramp)
-		load ramp "$rate" 60s
-		c1=$(cpu_ns ramp)
-		pct=$(((c1 - c0) / 600000000))
-		printf '%s\t%s\n' "$rate" "$pct" >>"$ROOT/ramp.tsv"
-		log "ramp: $rate rps -> ${pct}% of one core"
-		if ((pct >= target)) || ((rate >= 640)); then break; fi
-		prev_rate=$rate prev_pct=$pct
+		step_at "$rate"
+		((base)) || base=$((LAT > 0 ? LAT : 1))
+		over=0
+		overloaded && over=1
+		if ((over)); then record "$rate" overloaded; elif ((PCT >= target)); then record "$rate" "cpu target"; else record "$rate" ok; fi
+		((over || PCT >= target || rate >= 640)) && break
+		lo=$rate lo_pct=$PCT
 		rate=$((rate * 2))
 	done
-	if ((pct > prev_pct)); then
-		HEAVY=$((prev_rate + (rate - prev_rate) * (target - prev_pct) / (pct - prev_pct)))
+	hi=$rate
+	if ((over)); then
+		for _ in 1 2; do
+			mid=$(((lo + hi) / 2))
+			((mid > lo)) || break
+			step_at "$mid"
+			if overloaded; then
+				record "$mid" overloaded
+				hi=$mid
+			elif ((PCT >= target)); then
+				record "$mid" "cpu target"
+				hi=$mid
+			else
+				record "$mid" ok
+				lo=$mid lo_pct=$PCT
+			fi
+		done
+		HEAVY=$lo
+	elif ((PCT > lo_pct)); then
+		HEAVY=$((lo + (hi - lo) * (target - lo_pct) / (PCT - lo_pct)))
 	else
-		HEAVY=$rate
+		HEAVY=$hi
 	fi
 	((HEAVY > 0)) || HEAVY=1
 	echo "$HEAVY" >"$ROOT/heavy-rate.txt"
-	log "heavy rate: $HEAVY rps (target ${target}% of one core)"
+	log "heavy rate: $HEAVY rps (target ${target}% of one core, or the highest step not overloaded)"
 	down ramp
 	sudo docker rm -f kxsoak-pg-ramp >/dev/null
 	sudo rm -rf "$ROOT/ramp/pgdata" # a throw-away database; the disk is shared
