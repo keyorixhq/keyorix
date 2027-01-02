@@ -13,6 +13,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -33,6 +34,7 @@ func main() {
 		top            = flag.Int("top", 40, "how many ranked uncovered entries to print")
 		mdPath         = flag.String("md", "", "write ranked markdown table here (default: stdout)")
 		outDir         = flag.String("out", "", "if set, emit draft harness skeletons here")
+		jsonPath       = flag.String("json", "", "if set, write every scanned entry (covered and uncovered, trusted and untrusted) as JSON here, for a downstream reconciler (e.g. a shared target model); -md/-out filtering does not apply to this output")
 		coverDir       = flag.String("coverroot", ".", "root to scan for existing Fuzz test files")
 		includeCovered = flag.Bool("include-covered", false, "include already-covered entries in the table")
 	)
@@ -75,6 +77,16 @@ func main() {
 		fmt.Fprintf(os.Stderr, "reachgen: skipped %d test-support package(s) (non-test files import testing/testify): %s\n",
 			len(res.SkippedTestSupport), strings.Join(res.SkippedTestSupport, ", "))
 	}
+
+	if *jsonPath != "" {
+		if err := writeJSON(*jsonPath, res); err != nil {
+			fmt.Fprintln(os.Stderr, "reachgen: write json:", err)
+			os.Exit(1)
+		}
+		fmt.Fprintf(os.Stderr, "reachgen: wrote %s (%d entries, %d untrusted-and-uncovered, %d load diagnostics)\n",
+			*jsonPath, len(res.Entries), len(untrusted), len(res.LoadErrors))
+	}
+
 	md := renderMarkdown(untrusted, *top, len(res.Entries), res.LoadErrors)
 	if *mdPath != "" {
 		if err := os.WriteFile(*mdPath, []byte(md), 0o644); err != nil { // #nosec G306 -- generated report, not a secret
@@ -90,6 +102,78 @@ func main() {
 		n := emitDrafts(untrusted, *outDir, *top)
 		fmt.Fprintf(os.Stderr, "reachgen: emitted %d draft skeleton(s) to %s\n", n, *outDir)
 	}
+}
+
+// jsonCallSite and jsonEntry are the -json output shapes. reachgen.Entry and
+// reachgen.CallSite have no json tags (the package is a library, not a wire
+// format) and ProvAgg is keyed by a non-string-literal type under the hood
+// (reachgen.Provenance, itself a string, but map[Provenance]int marshals fine
+// today -- this type exists so that stays true even if Provenance ever
+// becomes a non-string type, and so field names are stable API, not
+// incidental to reachgen.Entry's internal layout).
+type jsonCallSite struct {
+	Pkg       string   `json:"pkg"`
+	File      string   `json:"file"`
+	Line      int      `json:"line"`
+	Func      string   `json:"func"`
+	Prov      []string `json:"provenance"`
+	Untrusted bool     `json:"untrusted"`
+}
+
+type jsonEntry struct {
+	Module          string         `json:"module"`
+	Pkg             string         `json:"pkg"`
+	Func            string         `json:"func"`
+	Sig             string         `json:"sig"`
+	Params          []string       `json:"params"`
+	Fuzzable        bool           `json:"fuzzable"`
+	IsMethod        bool           `json:"is_method"`
+	Covered         bool           `json:"covered"`
+	Sites           []jsonCallSite `json:"sites"`
+	UntrustedSites  int            `json:"untrusted_sites"`
+	ProvenanceCount map[string]int `json:"provenance_count"`
+}
+
+type jsonResult struct {
+	Entries    []jsonEntry `json:"entries"`
+	LoadErrors []string    `json:"load_errors,omitempty"`
+}
+
+func writeJSON(path string, res *reachgen.Result) error {
+	out := jsonResult{LoadErrors: res.LoadErrors}
+	for _, e := range res.Entries {
+		je := jsonEntry{
+			Module:          e.Module,
+			Pkg:             e.Pkg,
+			Func:            e.Func,
+			Sig:             e.Sig,
+			Params:          e.Params,
+			Fuzzable:        e.Fuzzable,
+			IsMethod:        e.IsMethod,
+			Covered:         e.Covered,
+			UntrustedSites:  e.UntrustedSites(),
+			ProvenanceCount: map[string]int{},
+		}
+		for p, n := range e.ProvAgg {
+			je.ProvenanceCount[string(p)] = n
+		}
+		for _, s := range e.Sites {
+			var provs []string
+			for _, p := range s.Prov {
+				provs = append(provs, string(p))
+			}
+			je.Sites = append(je.Sites, jsonCallSite{
+				Pkg: s.Pkg, File: s.File, Line: s.Line, Func: s.Func,
+				Prov: provs, Untrusted: s.Untrusted(),
+			})
+		}
+		out.Entries = append(out.Entries, je)
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644) // #nosec G306 -- generated report, not a secret
 }
 
 func splitComma(s string) []string {
