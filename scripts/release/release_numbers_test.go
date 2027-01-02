@@ -12,18 +12,18 @@ import (
 
 const numbersScript = "./check-release-numbers.sh"
 
-// TestReleaseNumbersMatchCode runs the check on this tree: the main row of the epoch table must
+// TestReleaseNumbersMatchCodeGuard runs the check on this tree: the main row of the epoch table must
 // equal currentSchemaEpoch (and the SBOM counts must equal the Makefile's).
-func TestReleaseNumbersMatchCode(t *testing.T) {
+func TestReleaseNumbersMatchCodeGuard(t *testing.T) {
 	out, err := exec.Command("bash", numbersScript).CombinedOutput()
 	if err != nil {
 		t.Fatalf("check-release-numbers.sh failed: %v\n%s", err, out)
 	}
 }
 
-// TestReleaseNumbersSelfTest runs the script's own red/green calibration, including the case that
+// TestReleaseNumbersSelfTestGuard runs the script's own red/green calibration, including the case that
 // plants a wrong epoch in the main row and expects the check to fail.
-func TestReleaseNumbersSelfTest(t *testing.T) {
+func TestReleaseNumbersSelfTestGuard(t *testing.T) {
 	out, err := exec.Command("bash", numbersScript, "--self-test").CombinedOutput()
 	if err != nil {
 		t.Fatalf("check-release-numbers.sh --self-test failed: %v\n%s", err, out)
