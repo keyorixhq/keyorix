@@ -50,9 +50,14 @@ type shareDemo struct {
 // newShareDemo rebuilds scripts/demo/up.sh's seeded state (see the file header).
 func newShareDemo(t *testing.T) *shareDemo {
 	t.Helper()
+	return newShareDemoOn(t, newFullSchemaTestCore(t))
+}
+
+// newShareDemoOn is newShareDemo over a caller-built core (another storage backend).
+func newShareDemoOn(t *testing.T, c *core.KeyorixCore) *shareDemo {
+	t.Helper()
 	require.NoError(t, i18n.InitializeForTesting())
 	t.Cleanup(i18n.ResetForTesting)
-	c := newFullSchemaTestCore(t)
 	ctx := context.Background()
 
 	c.SetBootstrapToken("test-bootstrap-token")

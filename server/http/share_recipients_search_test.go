@@ -41,7 +41,12 @@ type recipientFixture struct {
 // include or leave out.
 func newRecipientFixture(t *testing.T) *recipientFixture {
 	t.Helper()
-	d := newShareDemo(t)
+	return newRecipientFixtureOn(t, newShareDemo(t))
+}
+
+// newRecipientFixtureOn is newRecipientFixture over a caller-built demo (another backend).
+func newRecipientFixtureOn(t *testing.T, d *shareDemo) *recipientFixture {
+	t.Helper()
 	ctx := context.Background()
 	c := d.c
 	ids := map[string]uint{"alice": d.aliceID, "bob": d.bobID}
