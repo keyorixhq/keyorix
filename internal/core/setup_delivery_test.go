@@ -72,7 +72,7 @@ func TestResendAccountSetupLink(t *testing.T) {
 		return c, ms
 	}
 	user := func() *models.User {
-		return &models.User{ID: uid, Email: "new@acme.io", DisplayName: "Dana", AccountState: AccountPendingFirstLogin}
+		return &models.User{ID: uid, Email: "new@acme.io", DisplayName: "Dana", IsActive: true, AccountState: AccountPendingFirstLogin}
 	}
 
 	t.Run("out-of-band returns the built link and audits the display", func(t *testing.T) {
@@ -138,7 +138,7 @@ func TestResendAccountSetupLink(t *testing.T) {
 
 	t.Run("rejects a suspended account", func(t *testing.T) {
 		c, ms := newCore(&fakeDeliverer{})
-		ms.On("GetUser", ctx, uid).Return(&models.User{ID: uid, AccountState: AccountSuspended}, nil)
+		ms.On("GetUser", ctx, uid).Return(&models.User{ID: uid, IsActive: true, AccountState: AccountSuspended}, nil)
 		_, err := c.ResendAccountSetupLink(ctx, uid, 7)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "suspended")
