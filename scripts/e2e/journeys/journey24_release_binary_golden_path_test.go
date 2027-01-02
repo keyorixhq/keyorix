@@ -83,10 +83,12 @@ func j24Walk(t *testing.T, serverBin, cliBin, pgBase string) {
 	if !strings.Contains(out, "secrets/master_password") {
 		t.Fatalf("generate-secrets did not report the master password file:\n%s", out)
 	}
+	// This walk trusts the self-signed certs/server.crt, which init writes only when
+	// asked for since TLS-DEFAULT-FLIP-1 (the default is private-ca for localhost).
 	if pgBase == "" {
-		in.admin("init", "--config", "./keyorix.yaml")
+		in.admin("init", "--certificates", "self-signed", "--config", "./keyorix.yaml")
 	} else {
-		in.admin("init", "--storage-type", "postgres", "--config", "./keyorix.yaml")
+		in.admin("init", "--certificates", "self-signed", "--storage-type", "postgres", "--config", "./keyorix.yaml")
 		j24UsePostgres(t, in, isolatedPGDatabase(t, pgBase, "j24_gp"))
 		in.admin("init", "--config", "./keyorix.yaml")
 	}

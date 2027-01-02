@@ -10,7 +10,7 @@ keeps the same path as a single script, with the timing measurements and the not
 leaves out.
 
 "Honest" means every step a secure install needs is here. Nothing is skipped by weakening a
-default: TLS is on (self-signed certificate), MFA is required for the admin, and the
+default: TLS is on (a self-signed certificate on v0.97.0, a private CA on later builds), MFA is required for the admin, and the
 secrets (master passphrase, bootstrap token, admin password) are generated into `0600` files
 rather than typed.
 
@@ -50,6 +50,15 @@ export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
 ./keyorix-server admin init
 ```
 
+This is the v0.97.0 release, whose plain `admin init` writes a self-signed `certs/server.crt`.
+Builds after v0.97.0 write no certificate by default: plain `admin init` without a terminal
+chooses a private CA for `localhost` (ADR-126), and the server refuses its first start (exit 78)
+until it has `KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE` and a root-key export path outside this
+directory. On such a build follow [../getting-started.md](../getting-started.md) steps 2 to 4
+(`--certificates private-ca --root-key-export-path ...`, then `admin tls status --ca-pem > ca.pem`
+and `KEYORIX_CA_FILE=$PWD/ca.pem`), or pass `--certificates self-signed` to keep this page's
+`certs/server.crt` path.
+
 The v0.97.0 release's `admin init` does not show a recovery key; you create it in the
 last step below. Builds after v0.97.0 run the recovery-key ceremony inside `admin init`
 (and `admin migrate` for PostgreSQL) when stdin is a terminal: it ends with the admin
@@ -83,7 +92,7 @@ export KEYORIX_BOOTSTRAP_TOKEN_FILE=$PWD/secrets/bootstrap_token
 ```
 
 Back in the first terminal, create the first admin, log in, enrol the second factor and
-store and read a secret. `admin init` generated a self-signed certificate; tell the CLI to
+store and read a secret. On v0.97.0 `admin init` generated a self-signed certificate; tell the CLI to
 trust it:
 
 ```bash
@@ -162,7 +171,9 @@ machine, another network, or with a different release.
 ## What this path does not give you
 
 - No web UI check was made on these binaries.
-- The certificate is self-signed and only the CLI on this host trusts it.
+- On v0.97.0 the certificate is self-signed and only the CLI on this host trusts it. The private
+  CA of later builds serves `localhost` on the loopback address only until `admin init` is given
+  `--name <dns-or-ip>`.
 - SQLite, one node, no backup. Back up `keys/` and `keyorix.db` together before you rely on
   anything stored (see [SELF_HOSTING.md](../SELF_HOSTING.md)).
 - On a fresh SQLite install the server started and served requests when `admin migrate` was

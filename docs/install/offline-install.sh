@@ -133,7 +133,7 @@ setup)
 
     say "3. config, TLS certificate, metrics token"
     if [ -n "$pg_dsn" ]; then
-        ./bin/keyorix-server admin init --storage-type postgres --config ./keyorix.yaml
+        ./bin/keyorix-server admin init --certificates self-signed --storage-type postgres --config ./keyorix.yaml
         sed "s|^    # dsn: .*|    dsn: \"$pg_dsn\"|" keyorix.yaml > keyorix.yaml.new
         mv keyorix.yaml.new keyorix.yaml
         grep -q '^    dsn: ' keyorix.yaml || die "could not set storage.database.dsn in keyorix.yaml"
@@ -141,7 +141,7 @@ setup)
         use_db_password
         KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password ./bin/keyorix-server admin init --config ./keyorix.yaml
     else
-        ./bin/keyorix-server admin init --config ./keyorix.yaml
+        ./bin/keyorix-server admin init --certificates self-signed --config ./keyorix.yaml
     fi
     if [ "$http_port" != 8080 ] || [ "$grpc_port" != 9090 ]; then
         sed "s/port: \"8080\"/port: \"$http_port\"/; s/port: \"9090\"/port: \"$grpc_port\"/" keyorix.yaml > keyorix.yaml.new

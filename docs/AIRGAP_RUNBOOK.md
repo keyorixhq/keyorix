@@ -40,6 +40,11 @@ once instead of failing later at runtime:
 | `storage.encryption.key_provider.type: aws-kms`, `gcp-kms`, `azure-kms` | `encryption key_provider type "<type>" is not available in this build` | `password`, `file`, `env`, `exec`, `shamir` or `tpm` |
 | `server.http.tls.auto_cert: true` (ACME / Let's Encrypt) | `server.http.tls.auto_cert: true is not available in this build` | static certificate files (`cert_file`, `key_file`) from your internal CA |
 
+The private CA (`server.certificates.source: private-ca`), which `admin init` chooses by
+default on builds after v0.97.0, contacts nothing and is not refused; give `admin init`
+`--name` for the names clients type and `--root-key-export-path` for removable media. An
+`acme` source is refused when its directory is a public one; an internal ACME CA is allowed.
+
 The `auto_cert` refusal is listed in [operator/startup-refusals.md](operator/startup-refusals.md);
 the KMS one is not yet. It comes from the encryption service, after the key lock is taken, so
 with another server on the same data it is the "another process already holds the DEK lock"

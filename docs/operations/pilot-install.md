@@ -425,7 +425,16 @@ The steps are those of [INSTALL-WITH-AI.md](../../INSTALL-WITH-AI.md) with three
    export `KEYORIX_DB_PASSWORD_FILE=secrets/db_password` for **every** `keyorix-server`
    command and for the service, next to `KEYORIX_MASTER_PASSWORD_FILE`. Details:
    [postgres-single-binary.md](postgres-single-binary.md).
-3. **Everything else is the same**: `admin encryption init`, `admin migrate` and
+3. **TLS.** On a release after v0.97.0, `admin init` with no `--certificates` and no terminal
+   chooses a private CA for `localhost` on the loopback address, so a pilot that other hosts
+   reach passes the names they type: `admin init --storage-type postgres --certificates private-ca
+   --name keyorix.internal --root-key-export-path /media/usb/keyorix-ca/keyorix-root.key`, and
+   exports `KEYORIX_CA_ROOT_KEY_PASSPHRASE_FILE` (a 0600 file) for the first start, which writes
+   the encrypted root key there and prints the CA fingerprint. Clients trust
+   `keyorix-server admin tls status --ca-pem > ca.pem` after comparing that fingerprint
+   ([SELF_HOSTING.md](../SELF_HOSTING.md#single-binary-the-generated-certificate-and-the-private-ca)).
+   `--certificates self-signed` (and v0.97.0 with no flag) writes `certs/server.crt` instead.
+4. **Everything else is the same**: `admin encryption init`, `admin migrate` and
    `admin validate --posture` (expect `No deviations found.` on PostgreSQL with
    `verify-full`), the first start, `keyorix system init`, MFA enrolment, then steps 6 to 8
    of this page with `keyorix-server admin ...` in place of
@@ -433,7 +442,7 @@ The steps are those of [INSTALL-WITH-AI.md](../../INSTALL-WITH-AI.md) with three
    everything except `admin backup`, which runs beside it on PostgreSQL).
 
 **A restore rehearsal on another host** needs the files [INSTALL-WITH-AI.md](../../INSTALL-WITH-AI.md)
-lists for a new install directory (`bin/`, `keyorix.yaml`, `certs/`, `secrets/master_password`,
+lists for a new install directory (`bin/`, `keyorix.yaml`, `certs/` on a self-signed install, `secrets/master_password`,
 `secrets/metrics_token`) and, on PostgreSQL, three more: an **empty database** named in the
 `dsn`, `secrets/db_password` (exported as `KEYORIX_DB_PASSWORD_FILE`, as for every `admin`
 command) and the CA file the `dsn` names in `sslrootcert=`. Without the CA file `admin restore`
@@ -442,7 +451,7 @@ directory`; with all of them it ended `verify-audit on the restored database: VA
 
 The `keyorix` CLI keeps one credential file and one `ca_file` per operating-system user.
 If you run a second instance on the same account (a restore rehearsal, say), run
-`keyorix config set ca_file <its certs/server.crt>` and `keyorix login` again before using
+`keyorix config set ca_file <its certs/server.crt, or its ca.pem on a private CA>` and `keyorix login` again before using
 it; otherwise the CLI talks to the first instance or fails with
 `tls: failed to verify certificate`.
 
