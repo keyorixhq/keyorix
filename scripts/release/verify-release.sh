@@ -1406,6 +1406,12 @@ st_run() { # NAME EXPECTED-EXIT [args...]  (world in $WORK/st/$NAME)
   fi
 }
 
+# st_sign_step WORKFLOW-FILE: the lines of the "Sign checksums.txt" step (up to the next step)
+st_sign_step() { awk '/- name: Sign checksums\.txt/{f=1;next} f && /^ *- name:/{f=0} f' "$1"; }
+# st_sign_varbuilt STEP-FILE: true when a cosign output line (--output-*, --bundle) of the step has a
+# "$" followed by "{" or an identifier, i.e. an output path the literal dist/ reading of 20/20 cannot see
+st_sign_varbuilt() { grep -Eq -e '--(output[A-Za-z-]*|bundle)([ =]|$).*\$[{A-Za-z_]' "$1"; }
+
 # fake cosign. `cosign version` prints GitVersion: $FAKE_COSIGN_VERSION (default v3.0.6, the
 # real format). Like the real thing, a cosign older than v3 verifies blobs but finds no signature
 # on an image or chart (they are OCI referrers); FAKE_COSIGN=fail makes every verification fail.
@@ -1802,7 +1808,8 @@ self_test() {
   st_count "$WORK/st/cosign.log" '^verify --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/docker-publish\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com registry\.test/keyorix/keyorix-[a-z0-9-]+@sha256:[0-9a-f]{64}$' 6
   st_count "$WORK/st/cosign.log" '^verify --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com registry\.test/keyorix/charts/keyorix[a-z0-9-]*@sha256:[0-9a-f]{64}$' 3
   st_count "$WORK/st/cosign.log" '^verify-blob --new-bundle-format --bundle [^ ]+/checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com [^ ]+/checksums\.txt$' 1
-  st_count "$WORK/st/cosign.log" '^verify' 11
+  # 12 = 1 .sig/.pem + 1 bundle + 1 `verify-blob --help` flag probe + 6 images + 3 charts
+  st_count "$WORK/st/cosign.log" '^verify' 12
   # signed under another OIDC issuer: cosign refuses, every signature check FAILs
   PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_SIGNER_ISSUER=https://accounts.google.com st_run issuer 1 "${base[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_expect "$ST_OUT" FAIL release.signature.cosign
@@ -2223,9 +2230,18 @@ self_test() {
   repo_root="$(dirname "$SELF")/../.."
   if have make && [ -f "$repo_root/Makefile" ] && [ -f "$repo_root/.github/workflows/release.yml" ]; then
     make -n -C "$repo_root" release VERSION=v9.9.9 -o populate-webui-dist >"$WORK/st/make.out" 2>/dev/null
-    awk '/- name: Sign checksums\.txt/{f=1;next} f && /^ *- name:/{f=0} f' "$repo_root/.github/workflows/release.yml" |
-      grep -Eo 'dist/[A-Za-z0-9._-]+' | sed 's|^dist/||' >"$WORK/st/sign.names" || true
+    st_sign_step "$repo_root/.github/workflows/release.yml" >"$WORK/st/sign.step"
+    grep -Eo 'dist/[A-Za-z0-9._-]+' "$WORK/st/sign.step" | sed 's|^dist/||' >"$WORK/st/sign.names" || true
     sort -u "$WORK/st/sign.names" >"$WORK/st/sign.uniq"
+    # LOW-A: the names above are read from literal dist/ tokens. A cosign output built from a variable
+    # (dist/$NAME.sig, --bundle "$OUT") would hide a name from that reading, so it fails this test
+    if st_sign_varbuilt "$WORK/st/sign.step"; then
+      ST_BAD=$((ST_BAD + 1))
+      printf '  SELF-TEST MISMATCH: a cosign output line of the "Sign checksums.txt" step builds its path from a variable; write the dist/ names literally so this test can read them:\n' >&2
+      grep -En -e '--(output[A-Za-z-]*|bundle)([ =]|$).*\$[{A-Za-z_]' "$WORK/st/sign.step" >&2
+    else
+      ST_OK=$((ST_OK + 1))
+    fi
     if [ "$(wc -l <"$WORK/st/sign.uniq")" -ge 3 ]; then
       ST_OK=$((ST_OK + 1))
     else
@@ -2264,6 +2280,25 @@ self_test() {
   st_count "$ST_OUT" '^FAIL +release\.assets +0 missing, 1 unexpected of 32 expected assets' 1
   st_count "$ST_OUT" 'unexpected .*: checksums\.txt\.bundle$' 1
   rm "$WORK/st/prebundle/assets/checksums.txt.bundle"
+
+  log "self-test 20c/20: LOW-A: a cosign output path built from a variable in the sign step makes 20/20 fail (it reads literal dist/ names only)"
+  local sv="$WORK/st/sign-var.yml"
+  {
+    printf '      - name: Sign checksums.txt (keyless)\n        run: |\n          N=checksums.txt\n          cosign sign-blob --yes \\\n'
+    printf '            --output-signature dist/checksums.txt.sig \\\n            --output-certificate dist/checksums.txt.pem \\\n'
+    printf '            --new-bundle-format \\\n            --bundle dist/$N.sigstore.json \\\n            dist/checksums.txt\n'
+    printf '      - name: Publish\n        run: true\n'
+  } >"$sv"
+  st_sign_step "$sv" >"$WORK/st/sign-var.step"
+  st_sign_varbuilt "$WORK/st/sign-var.step" && ST_OK=$((ST_OK + 1)) || { ST_BAD=$((ST_BAD + 1)); printf '  SELF-TEST MISMATCH: dist/$N.sigstore.json in a --bundle line was not detected as variable-built\n' >&2; }
+  sed 's|dist/\$N\.sigstore\.json|dist/${N}.sigstore.json|' "$sv" >"$WORK/st/sign-var2.yml"
+  st_sign_step "$WORK/st/sign-var2.yml" >"$WORK/st/sign-var2.step"
+  st_sign_varbuilt "$WORK/st/sign-var2.step" && ST_OK=$((ST_OK + 1)) || { ST_BAD=$((ST_BAD + 1)); printf '  SELF-TEST MISMATCH: dist/${N}.sigstore.json was not detected as variable-built\n' >&2; }
+  # the literal step (the shape release.yml has today) is clean, and the for-loop/error lines of the real step do not trip it
+  sed 's|dist/\$N\.sigstore\.json|dist/checksums.txt.sigstore.json|' "$sv" >"$WORK/st/sign-lit.yml"
+  printf '          for f in dist/checksums.txt.sig; do\n            [ -s "$f" ] || { echo "::error::cosign did not write $f"; exit 1; }\n          done\n' >>"$WORK/st/sign-lit.yml"
+  st_sign_step "$WORK/st/sign-lit.yml" >"$WORK/st/sign-lit.step"
+  st_sign_varbuilt "$WORK/st/sign-lit.step" && { ST_BAD=$((ST_BAD + 1)); printf '  SELF-TEST MISMATCH: a literal sign step was flagged as variable-built\n' >&2; } || ST_OK=$((ST_OK + 1))
 
   printf 'self-test: %d assertions passed, %d failed\n' "$ST_OK" "$ST_BAD"
   [ "$ST_BAD" = 0 ] || { log "outputs kept in $WORK/st"; KEEP_WORK=1; return 1; }
