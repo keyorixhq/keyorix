@@ -485,6 +485,11 @@ openapi-lint:
 .PHONY: gitleaks-samples
 gitleaks-samples:
 	python3 scripts/ci/gitleaks-samples.py
+# Heaviest CI test shard must fit its per-binary timeout (SHARD-BUDGET-1); the same check runs
+# as TestShardBudget in scripts/ci (go test ./scripts/ci).
+.PHONY: check-shard-budget
+check-shard-budget:
+	python3 scripts/ci/check-shard-budget.py
 # Architecture-growth guard: files-per-package and dependents-per-package ceilings
 # (scripts/ci/check-growth-guards.sh, baseline in docs/design/architecture-growth-baseline.md).
 .PHONY: check-growth check-growth-selftest
