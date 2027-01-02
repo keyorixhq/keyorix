@@ -81,7 +81,7 @@ func postureSSOYAML(autoProvision bool, defaultRole string) string {
   enabled: true
   providers:
     - name: okta
-      issuer: "https://idp.example.com"
+      issuer: "https://idp.invalid"
       client_id: keyorix
       redirect_url: "https://keyorix.example.com/auth/sso/okta/callback"
       auto_provision: %t

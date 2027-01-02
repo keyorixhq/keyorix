@@ -53,7 +53,7 @@ terminates TLS runs the default TLS mode (1.2 floor) or `tls_mode: strict`
 
 The output also has a **WARN** section
 for findings that are not deviations from the baseline: they are printed, and
-never change the exit code. Currently one finding is reported there:
+never change the exit code. One finding there comes from the database:
 
 - **Every administrator is managed by an identity provider.** An administrator
   account created by SSO sign-in or provisioned by SCIM has an `external_id`; a
@@ -64,6 +64,44 @@ never change the exit code. Currently one finding is reported there:
   credentials stored offline), and know the local recovery procedure,
   `keyorix-server admin recover-admin`. The check does not warn when at least
   one local administrator exists, or when there is no administrator at all.
+
+The other WARN lines come from the config file alone. Each names the setting,
+its value and the fix. A value exactly at the limit prints nothing, and a
+setting whose feature is switched off prints nothing.
+
+| Setting | Warns when | Why it matters |
+|---|---|---|
+| `password_policy.min_length` | below 12 | short passwords are accepted |
+| `password_policy.reject_common_passwords` | `false` | common passwords are accepted |
+| `password_policy.reject_personal_info` | `false` | a password containing the user name or e-mail is accepted |
+| `password_policy.history_count` | `0` | users can reuse their previous passwords |
+| `sso.providers[].default_role` | `super_admin`, `admin` or `system_admin` while `auto_provision` is `true` | every first-time SSO user becomes an administrator |
+| `security.login_lockout.max_attempts` | above 20 | lockout gives little brute-force protection |
+| `security.login_lockout.window`, `base_cooldown`, `max_cooldown` | below 1 minute | failed logins are forgotten, or a locked account is released, almost at once |
+| `environment` | `development` | browser requests from local development origins are allowed |
+| a listener's bind address | not loopback | the listener is reachable from the network |
+| `storage.database.audit_durability` | `standard` | an OS crash or power loss can lose the last audit rows |
+| `audit_checkpoints.schedule` | above 24h | the audit chain is signed and re-verified only that often |
+| `session.access_ttl` | above 24h | a stolen access token stays valid that long |
+| `session.absolute_ttl` | above 7 days | a session lives that long without a new sign-in |
+| `server.http.trusted_proxies`, `server.grpc.trusted_proxies` | an entry that matches every address (`0.0.0.0/0`, `::/0`) | any client can forge `X-Forwarded-For` and bypass per-IP rate limits |
+| `server.http.ratelimit`, `server.grpc.ratelimit` | `requests_per_second` or `burst` above 1000 | rate limiting is effectively off |
+| `break_glass.max_ttl`, `break_glass.default_ttl` | above 24h | an emergency grant stays active that long without re-approval |
+| `oidc.issuers[].max_token_age_seconds` | above 86400 | old federated tokens stay replayable |
+| `classification.restricted_mfa_stepup_window_minutes` | above 60 | one MFA check unlocks restricted secrets for that long |
+| `credential_delivery.setup_token_ttl` | above 7 days | a leaked setup link stays usable that long |
+| `dynamic_secrets.max_lease_ttl` | above 90 days | a generated database credential can live that long |
+
+Three notes on reading them:
+
+- A zero, negative or unparseable duration is not a finding: the server uses
+  the built-in default for it, and so does this report.
+- `sso.providers[].default_role` is checked against the built-in administrator
+  role names. A custom role that grants administrator rights is not recognised
+  here, so review a custom `default_role` by hand.
+- In proxy mode (`server.certificates.source: proxy`) the server refuses to
+  start with an HTTP `trusted_proxies` entry that matches every address, so
+  there is no warning for it.
 
 `keyorix-server admin migrate` runs the same configuration validation as
 `serve` and refuses a config `serve` refuses, before it opens the database.
