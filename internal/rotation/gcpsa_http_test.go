@@ -18,6 +18,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	iam "google.golang.org/api/iam/v1"
+	"google.golang.org/api/option"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 // Issue #5821: the gcp-service-account executor built its IAM client with iam.NewService(ctx),
@@ -249,9 +253,80 @@ func TestGCPServiceAccount_HardenedClient_TimesOutOnSilentPeer(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 
+	// The context deadline only bounds the test when the client timeout is missing: it then
+	// fails on the elapsed time below instead of hanging until the go test timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	start := time.Now()
-	_, err := newGCPTestExecutor(srv.URL).GenerateUpstream(context.Background(), gcpTestRef)
+	_, err := newGCPTestExecutor(srv.URL).GenerateUpstream(ctx, gcpTestRef)
 	require.Error(t, err)
-	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Less(t, time.Since(start), 2*time.Second, "the client timeout (200ms), not the context, must end the call")
 	assert.Empty(t, fake.mutations())
+}
+
+// gcpUnguardedListKeys lists keys through a client built like newGCPIAMService builds it
+// (connect.GoogleAPIHTTPClient over http.DefaultTransport), after mutate has removed one guard.
+func gcpUnguardedListKeys(ctx context.Context, t *testing.T, url string, timeout time.Duration, mutate func(*http.Client)) ([]gcpServiceAccountKeyInfo, error) {
+	t.Helper()
+	hc, err := connect.GoogleAPIHTTPClient(ctx, http.DefaultTransport, timeout,
+		option.WithScopes(iam.CloudPlatformScope),
+		option.WithTokenSource(oauth2.StaticTokenSource(&oauth2.Token{AccessToken: gcpTestToken, TokenType: "Bearer"})))
+	require.NoError(t, err)
+	mutate(hc)
+	svc, err := iam.NewService(ctx, option.WithEndpoint(url+"/"), option.WithHTTPClient(hc))
+	require.NoError(t, err)
+	return (&gcpIAMClient{svc: svc}).ListKeys(ctx, "projects/-/serviceAccounts/"+gcpTestRef)
+}
+
+// Negative control for ..._RefusesRedirects: the same redirecting IAM, but the client has its
+// CheckRedirect removed. It follows the redirect and contacts the target, so the guarded test
+// fails for the reason it claims (CheckRedirect) and cannot pass vacuously.
+func TestGCPServiceAccount_NoCheckRedirect_FollowsRedirect(t *testing.T) {
+	var hits int
+	var mu sync.Mutex
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	defer other.Close()
+	fake := &gcpFakeIAM{listBody: func(w http.ResponseWriter) {
+		w.Header().Set("Location", other.URL+"/v1/steal")
+		w.WriteHeader(http.StatusFound)
+	}}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	_, err := gcpUnguardedListKeys(context.Background(), t, srv.URL, 5*time.Second, func(hc *http.Client) { hc.CheckRedirect = nil })
+	require.NoError(t, err, "a client without CheckRedirect follows the redirect")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 1, hits, "the redirect target is contacted when the guard is absent")
+}
+
+// Negative control for ..._TimesOutOnSilentPeer: a client without the timeout is still blocked
+// on the silent peer after the deadline the test sets. The wait is bounded (the request is
+// cancelled and the handler released before the test returns), so it cannot hang CI.
+func TestGCPServiceAccount_NoTimeout_HangsOnSilentPeer(t *testing.T) {
+	release := make(chan struct{})
+	fake := &gcpFakeIAM{listBody: func(http.ResponseWriter) { <-release }}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := gcpUnguardedListKeys(ctx, t, srv.URL, 0, func(*http.Client) {})
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		t.Fatalf("a client without a timeout returned %v; it must still be waiting on the silent peer", err)
+	case <-time.After(1 * time.Second):
+		// still blocked well past the 200ms the guarded test's client is allowed
+	}
 }
