@@ -27,8 +27,15 @@ var validateCmd = &cobra.Command{
 - File permissions and ownership
 - Encryption key validation
 - Database accessibility
+- SQLite only: the file's structure (PRAGMA integrity_check, read-only, after
+  reading the file from start to end so the check does not do slow random
+  reads). It finds structural damage, not every changed byte in a value.
 
-This performs the same validation that runs on server startup.
+This performs the same validation that runs on server startup, plus the
+integrity check, which the server does not run at start.
+
+--integrity-only runs just the integrity check, without the admin lock, so it
+can be run while the server is running. It never writes the database.
 
 Exit codes: 0 on success, 1 on any failure (see the printed error message).`,
 	RunE: runAdminValidate,
@@ -56,6 +63,9 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	}
 	if cfg.Storage.Type == "" {
 		cfg.Storage.Type = "local"
+	}
+	if validateIntegrityOnly {
+		return runAdminValidateIntegrityOnly(cfg)
 	}
 	lock, err := acquireDatabaseLock(cfg)
 	if err != nil {
@@ -95,10 +105,21 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 		result.DatabaseOK = false
 		result.Errors = append(result.Errors, schemaErr.Error())
 	}
+	// The integrity check runs here for the same reason: damage turns the
+	// summary into a failure before it is printed.
+	integrityReport, integrityErr := databaseIntegrityCheck(validateContext(cmd), cfg)
+	if integrityErr != nil {
+		result.DatabaseOK = false
+		result.Errors = append(result.Errors, integrityErr.Error())
+	}
 	startup.PrintValidationResult(result)
 	fmt.Print(schemaReport)
+	fmt.Print(integrityReport)
 	if schemaErr != nil {
 		return schemaErr
+	}
+	if integrityErr != nil {
+		return integrityErr
 	}
 
 	if line := auditAnchorPublicationLine(cfg); line != "" {

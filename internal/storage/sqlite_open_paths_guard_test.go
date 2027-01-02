@@ -18,9 +18,10 @@ import (
 // read-only (mode=ro): a read-only handle cannot take the write lock, so the gate
 // has nothing to serialize. sqlite_write_gate.go is the gate itself.
 var sqliteOpenAllowlist = map[string]string{
-	"internal/storage/sqlite_write_gate.go": "openSQLiteGorm: the gated open every production write path uses",
-	"server/admin/restore.go":               "read-only (mode=ro) inspection of a backup/restore artifact",
-	"internal/auditverify/db.go":            "read-only (mode=ro) audit-chain verification of an artifact",
+	"internal/storage/sqlite_write_gate.go":         "openSQLiteGorm: the gated open every production write path uses",
+	"server/admin/restore.go":                       "read-only (mode=ro) inspection of a backup/restore artifact",
+	"internal/auditverify/db.go":                    "read-only (mode=ro) audit-chain verification of an artifact",
+	"internal/storage/sqliteintegrity/integrity.go": "read-only (mode=ro) PRAGMA integrity_check of the configured database",
 }
 
 // TestSQLiteOpenPaths_AllGoThroughTheWriteGate is the structural half of the #2630
