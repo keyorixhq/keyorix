@@ -1,13 +1,13 @@
 diff --git a/pkg/licenseverify/licenseverify.go b/pkg/licenseverify/licenseverify.go
-index cb9cc51f6..bebd554ab 100644
+index a87e62d..7a69c85 100644
 --- a/pkg/licenseverify/licenseverify.go
 +++ b/pkg/licenseverify/licenseverify.go
-@@ -306,7 +306,7 @@ func EvaluateWithClockMark(token string, reg *trust.KeyRegistry, deploymentID st
- 	if err != nil {
- 		return Status{State: StateInvalid, Reason: err.Error()}
- 	}
--	if _, err := reg.VerifySet(trust.PurposeLicense, payload, set); err != nil {
-+	if _, err := reg.VerifySet(trust.PurposeLicense, payload, set); false && err != nil {
- 		return Status{State: StateInvalid, Reason: "signature: " + err.Error()}
- 	}
- 	lic, err := parsePayload(payload)
+@@ -337,7 +337,7 @@ func evaluate(token string, reg *trust.KeyRegistry, deploymentID string, grace t
+ 	// The signing key is judged at the same time as the licence (SECREVIEW-TAILS-JAN01-1): a
+ 	// clock set back behind the mark or the floor must not bring back a key that has expired
+ 	// by then, any more than the licence itself.
+-	if _, err := reg.VerifySetAt(trust.PurposeLicense, payload, set, at); err != nil {
++	if _, err := reg.VerifySetAt(trust.PurposeLicense, payload, set, at); false && err != nil {
+ 		reason := "signature: " + err.Error()
+ 		// A key refused as expired at the mark or the floor is in date by the host clock: say
+ 		// which time it was judged at and why, as for the licence's own dates (LICENSE-KEYMARK-1).
