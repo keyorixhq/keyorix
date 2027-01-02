@@ -30,14 +30,17 @@ func TestLicenseIssue_RefusesUnboundFeatureLicence(t *testing.T) {
 	}
 
 	// --unbound is the explicit opt-out for proof and test tokens: the policy passes and
-	// the run proceeds to read the (absent) key.
-	err = licenseIssue(append([]string{"--unbound"}, args...))
+	// the run proceeds to read the (absent) key. The proof keys have no key line, so the
+	// key-end waiver goes with it.
+	err = licenseIssue(append([]string{"--unbound", "--no-key-end-check"}, args...))
 	if err == nil || !strings.Contains(err.Error(), "read signing key") {
 		t.Fatalf("--unbound: err = %v, want it to pass the binding check and fail reading the absent key", err)
 	}
 
 	// A bound licence passes the policy and fails only on the absent key.
-	err = licenseIssue(append([]string{"--deployment-id", "dep-1"}, args...))
+	kf := filepath.Join(dir, "license.pub")
+	writeKeyLine(t, kf, "license-test", "2090-06-30")
+	err = licenseIssue(append([]string{"--deployment-id", "dep-1", "--key-file", kf}, args...))
 	if err == nil || !strings.Contains(err.Error(), "read signing key") {
 		t.Fatalf("bound: err = %v, want it to pass the binding check and fail reading the absent key", err)
 	}
@@ -45,7 +48,7 @@ func TestLicenseIssue_RefusesUnboundFeatureLicence(t *testing.T) {
 	// An already-expired proof token (--days < 0) passes the policy too: issued_at must not
 	// land after not_after.
 	expired := []string{
-		"--unbound", "--licensee", "Proof Ltd", "--features", "airgap_updates", "--days", "-60",
+		"--unbound", "--no-key-end-check", "--licensee", "Proof Ltd", "--features", "airgap_updates", "--days", "-60",
 		"--key-id", "license-test", "--sign-key", filepath.Join(dir, "absent.pem"),
 		"--out", filepath.Join(dir, "expired.lic"),
 	}
@@ -80,7 +83,7 @@ func TestLicenseIssue_NegativeDaysIssuesAnExpiredToken(t *testing.T) {
 	}
 	out := filepath.Join(dir, "expired.lic")
 	err = licenseIssue([]string{
-		"--unbound", "--licensee", "Proof Ltd", "--plan", "air-gap", "--features", "airgap_updates",
+		"--unbound", "--no-key-end-check", "--licensee", "Proof Ltd", "--plan", "air-gap", "--features", "airgap_updates",
 		"--days", "-60", "--key-id", "license-test", "--sign-key", keyPath, "--out", out,
 	})
 	if err != nil {
