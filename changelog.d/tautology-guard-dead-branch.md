@@ -1,0 +1,3 @@
+### Testing
+
+- **New repo-wide guard (DEAD-BRANCH-1, report-only): tautological `&&`/`||` conditions.** `TestNoTautologicalBranchGuard` (`internal/guardrules`) walks every `.go` file for a literal `true`/`false` directly beside `&&` or `||` (`x && false`, `false && x`, `x || true`, `true || x`), a shape that makes part of the condition dead or redundant by construction. Motivated by the real ENG-11 planted-defect measurement: 81 of 706 `oracle-health` regressions used exactly this shape to silence a check, and neither gosec nor Semgrep's default rule packs caught any of them (ENG-11). Report-only until a green nightly on main.

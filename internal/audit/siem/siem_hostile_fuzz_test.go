@@ -313,6 +313,11 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"204 hang", rec(204, false), hostile.Program{Fault: 4}, false},
 		{"204 garbage", rec(0, false), hostile.Program{Fault: 6}, false},
 		{"204 cl-too-long frame, no fault", rec(204, false), hostile.Program{Frame: 1}, true},
+		{"204 chunk-huge-size frame, no fault", rec(204, false), hostile.Program{Frame: 6}, true},
+		{"204 chunk-unterminated frame, no fault", rec(204, false), hostile.Program{Frame: 7}, true},
+		{"204 cl-too-long frame + hang", rec(204, false), hostile.Program{Frame: 1, Fault: 4}, false},
+		{"204 cl-too-long frame + redirect", hostile.Served{Active: true, Status: 204, Redirect: 1}, hostile.Program{Frame: 1, Redir: 1}, false},
+		{"200 cl-too-long frame", rec(200, false), hostile.Program{Frame: 1}, false},
 		{"200 rst-mid-body", rec(200, false), hostile.Program{Fault: 2}, false},
 		{"202 rst-mid-body", rec(202, false), hostile.Program{Fault: 2}, false},
 	} {

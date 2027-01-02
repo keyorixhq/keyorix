@@ -243,20 +243,38 @@ func TestEdgeFootprint_IdleRSS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(bin) //nolint:gosec // this suite's own binary
-	cmd.Dir, cmd.Env = dir, append(env, "KEYORIX_CONFIG_PATH=./keyorix.yaml")
-	logf, err := os.Create(filepath.Join(dir, "server.log"))
-	if err != nil {
-		t.Fatal(err)
+	// The port is free only until something else binds it: a bind failure of the
+	// child moves the config to a fresh port and starts it again.
+	var cmd *exec.Cmd
+	var exited chan struct{}
+	logPath := filepath.Join(dir, "server.log")
+	port, bound := bootRetryingBind(t, dir, func() (string, bool) {
+		logf, err := os.Create(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = logf.Close() }()
+		c := exec.Command(bin) //nolint:gosec // this suite's own binary
+		c.Dir, c.Env = dir, append(append([]string{}, env...), "KEYORIX_CONFIG_PATH=./keyorix.yaml")
+		c.Stdout, c.Stderr = logf, logf
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		cmd, exited = c, done
+		go func() { _ = c.Wait(); close(done) }()
+		t.Cleanup(func() { _ = c.Process.Kill(); <-done })
+		log, ok := awaitBound(logPath, 0, done, 45*time.Second)
+		if !ok {
+			_ = c.Process.Kill()
+			<-done
+		}
+		return log, ok
+	})
+	if !bound {
+		log, _ := os.ReadFile(logPath) //nolint:gosec // test path
+		t.Fatalf("server exited or never bound before becoming healthy:\n%s", log)
 	}
-	defer func() { _ = logf.Close() }()
-	cmd.Stdout, cmd.Stderr = logf, logf
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	defer func() { _ = cmd.Process.Kill(); <-exited }()
 
 	deadline := time.Now().Add(45 * time.Second)
 	healthy := false

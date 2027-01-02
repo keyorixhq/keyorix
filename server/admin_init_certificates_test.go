@@ -309,7 +309,7 @@ func TestAdminInitCertificates_ProxyConfigBootsAndAnswersLoopback(t *testing.T) 
 
 	// The proxy's own address is the only peer besides loopback; a health check
 	// from this machine (loopback) is answered in cleartext.
-	port := pinFreeHTTPPort(t, dir)
-	startServerInDir(t, bin, dir, env)
+	pinFreeHTTPPort(t, dir)
+	port := startServerInDir(t, bin, dir, env)
 	waitForHealth(t, &http.Client{Timeout: 5 * time.Second}, "http://127.0.0.1:"+port+"/health", dir)
 }
