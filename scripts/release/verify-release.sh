@@ -241,6 +241,14 @@ cosign_reads_bundle() {
   if [ -z "$COSIGN_MAJOR" ] || [ -z "$COSIGN_MINOR" ]; then return 0; fi
   [ "$COSIGN_MAJOR" -gt "$maj" ] || { [ "$COSIGN_MAJOR" -eq "$maj" ] && [ "$COSIGN_MINOR" -ge "$min" ]; }
 }
+# cosign_knows_bundle_flag: true when `cosign verify-blob` accepts --new-bundle-format. It is probed by
+# parsing, not by reading the help: cosign >= v3.1.0 marks the flag deprecated, which hides it from --help
+# although it still works. cobra parses flags before it handles --help, so an unknown flag exits non-zero
+# and a known one (deprecated or not) exits 0. Any non-zero exit counts as not known (fail closed: the
+# check is then a FAIL with --require-bundle)
+cosign_knows_bundle_flag() {
+  cosign verify-blob --new-bundle-format --help >/dev/null 2>&1
+}
 
 # cosign_too_old ID: the precondition message for an image/chart signature check
 cosign_too_old() {
@@ -513,6 +521,24 @@ check_source() {
   fi
 }
 
+# bundle_required TAG: exit 0 when TAG is semver-greater than v0.97.0 (the last release without
+# the Sigstore bundle), so release.yml published $BUNDLE and a release without it is a FAIL.
+# v0.97.0, its pre-releases (v0.97.0-rc.N sort below it) and lower are the 32-asset shape.
+# v0.98.0-rc.1 and v0.97.0.1 count as greater. A tag this cannot parse needs the bundle
+# (exit 0): fail closed. The standalone script cannot source rc-gate.sh's semver_lt, so this is
+# the one compare here; rc-gate.sh candidate_needs_bundle applies the same rule.
+bundle_required() {
+  local maj min pat
+  [[ $1 =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)([-.][0-9A-Za-z.-]+)?$ ]] || return 0
+  maj=$((10#${BASH_REMATCH[1]})) min=$((10#${BASH_REMATCH[2]})) pat=$((10#${BASH_REMATCH[3]}))
+  [ "$maj" -gt 0 ] && return 0
+  [ "$min" -gt 97 ] && return 0
+  [ "$min" -lt 97 ] && return 1
+  [ "$pat" -gt 0 ] && return 0
+  [ "${BASH_REMATCH[4]:0:1}" = . ] && return 0 # v0.97.0.1
+  return 1
+}
+
 check_release_assets() {
   local id=release.assets f
   if [ "$ASSETS_GIVEN" = 1 ]; then
@@ -549,8 +575,9 @@ check_release_assets() {
     skipped_bins=1
   fi
   local prebundle=0
-  if grep -qxF "$BUNDLE" "$WORK/missing.assets"; then
-    # v0.97.0 and earlier: 32 assets, no bundle. Not a FAIL here; release.signature.bundle says SKIP
+  if grep -qxF "$BUNDLE" "$WORK/missing.assets" && ! bundle_required "$TAG"; then
+    # v0.97.0 and earlier: 32 assets, no bundle. Not a FAIL here; release.signature.bundle says SKIP.
+    # After v0.97.0 the bundle stays in missing.assets and FAILs the listing.
     grep -vxF "$BUNDLE" "$WORK/missing.assets" >"$WORK/missing.assets.new"
     mv "$WORK/missing.assets.new" "$WORK/missing.assets"
     prebundle=1
@@ -723,8 +750,12 @@ check_bundle() {
       fail $id "$BUNDLE is attached to the release but could not be downloaded"
       return 1
     fi
+    if bundle_required "$TAG"; then
+      fail $id "no $BUNDLE$([ "$REQUIRE_BUNDLE" = 1 ] && echo ' and --require-bundle'): $TAG is after v0.97.0 and every such release publishes it (release.yml), so this release is incomplete or not the one release.yml made, not a pre-bundle release"
+      return 1
+    fi
     if [ "$REQUIRE_BUNDLE" = 1 ]; then
-      fail $id "no $BUNDLE and --require-bundle: every release after v0.97.0 publishes it (release.yml), so this candidate is incomplete or not the one release.yml made"
+      fail $id "no $BUNDLE and --require-bundle: a release of $TAG (v0.97.0 or earlier) has no bundle to require"
       return 1
     fi
     skip $id "no $BUNDLE: a release made before the bundle (v0.97.0 and earlier) has only .sig/.pem (release.signature.cosign); nothing to verify with --trusted-root"
@@ -766,6 +797,17 @@ check_bundle() {
     else
       why="$why, the first cosign whose verify-blob reads the Sigstore protobuf bundle"
     fi
+    if [ "$REQUIRE_BUNDLE" = 1 ]; then
+      fail $id "$why, and --require-bundle: $BUNDLE NOT verified. Install cosign >= 3 and run: $run"
+      return 1
+    fi
+    sig_skip $id "$why: $BUNDLE NOT verified (precondition, not a failure). Install cosign >= 3 and run: $run"
+    return 0
+  fi
+  # a cosign whose version is not recognised (a dev build) or that does not know --new-bundle-format
+  # would fail below with "unknown flag", which reads as a bad bundle: probe the flag first
+  if ! cosign_knows_bundle_flag; then
+    local why="cosign too old for bundle verification (verify-blob reads the bundle from v$COSIGN_BUNDLE_MIN.0, with --trusted-root from v$COSIGN_BUNDLE_TROOT_MIN.0): 'cosign verify-blob --new-bundle-format --help' is rejected (cosign ${COSIGN_VERSION:-version unknown})"
     if [ "$REQUIRE_BUNDLE" = 1 ]; then
       fail $id "$why, and --require-bundle: $BUNDLE NOT verified. Install cosign >= 3 and run: $run"
       return 1
@@ -1205,9 +1247,9 @@ st_blob() { # FIXDIR FILE-CONTENT-PATH -> prints digest; stores as blob-<hex>
   printf 'sha256:%s' "$d"
 }
 
-st_world() { # DIR  (env: ST_SAN, ST_BUNDLE_SAN, ST_ISSUER, ST_BAD_APPVERSION, ST_NO_TAG, ST_SBOM_TYPE)
-  local W=$1 R=selftest/keyorix T=v9.9.9 V=9.9.9 S=0123456789abcdef0123456789abcdef01234567
-  local F="$W/fx" A="$W/assets" n oa b
+st_world() { # DIR  (env: ST_TAG, ST_SAN, ST_BUNDLE_SAN, ST_ISSUER, ST_BAD_APPVERSION, ST_NO_TAG, ST_SBOM_TYPE)
+  local W=$1 R=selftest/keyorix T=${ST_TAG:-v9.9.9} S=0123456789abcdef0123456789abcdef01234567
+  local V=${T#v} F="$W/fx" A="$W/assets" n oa b
   local RB
   RB="$(dirname "$SELF")/testdata/real-buildkit-v0.96.3"
   mkdir -p "$F" "$A"
@@ -1364,6 +1406,12 @@ st_run() { # NAME EXPECTED-EXIT [args...]  (world in $WORK/st/$NAME)
   fi
 }
 
+# st_sign_step WORKFLOW-FILE: the lines of the "Sign checksums.txt" step (up to the next step)
+st_sign_step() { awk '/- name: Sign checksums\.txt/{f=1;next} f && /^ *- name:/{f=0} f' "$1"; }
+# st_sign_varbuilt STEP-FILE: true when a cosign output line (--output-*, --bundle) of the step has a
+# "$" followed by "{" or an identifier, i.e. an output path the literal dist/ reading of 20/20 cannot see
+st_sign_varbuilt() { grep -Eq -e '--(output[A-Za-z-]*|bundle)([ =]|$).*\$[{A-Za-z_]' "$1"; }
+
 # fake cosign. `cosign version` prints GitVersion: $FAKE_COSIGN_VERSION (default v3.0.6, the
 # real format). Like the real thing, a cosign older than v3 verifies blobs but finds no signature
 # on an image or chart (they are OCI referrers); FAKE_COSIGN=fail makes every verification fail.
@@ -1380,6 +1428,26 @@ st_fake_cosign() {
 [ -n "${FAKE_COSIGN_LOG:-}" ] && printf '%s\n' "$*" >>"$FAKE_COSIGN_LOG"
 if [ "$1" = version ]; then
   [ -n "${FAKE_COSIGN_VERSION-v3.0.6}" ] && echo "GitVersion:    ${FAKE_COSIGN_VERSION-v3.0.6}"
+  exit 0
+fi
+# `cosign verify-blob --new-bundle-format --help` exits 1 ("unknown flag", cobra parses flags before it
+# handles --help) when FAKE_COSIGN_NO_BUNDLE_FLAG=1 (a cosign that does not know the flag, whatever version
+# it reports) or the version is before v2.4.0, and exits 0 otherwise. Like the real cosign >= v3.1.0, the
+# plain `verify-blob --help` does not list the deprecated flag for v3.1 and later
+if [ "$1" = verify-blob ] && [ "${2:-}" = --new-bundle-format ] && [ "${3:-}" = --help ]; then
+  if [ "${FAKE_COSIGN_NO_BUNDLE_FLAG:-}" = 1 ]; then echo "Error: unknown flag: --new-bundle-format" >&2; exit 1; fi
+  case "${FAKE_COSIGN_VERSION-v3.0.6}" in
+    v1.* | v2.[0-3].*) echo "Error: unknown flag: --new-bundle-format" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
+if [ "$1" = verify-blob ] && [ "${2:-}" = --help ]; then
+  echo "Usage:  cosign verify-blob [flags]"
+  echo "      --bundle string    path to bundle FILE"
+  case "${FAKE_COSIGN_VERSION-v3.0.6}" in
+    v1.* | v2.[0-3].* | v3.[1-9].*) ;;
+    *) [ "${FAKE_COSIGN_NO_BUNDLE_FLAG:-}" = 1 ] || echo "      --new-bundle-format    expect the signature/attestation to be packaged in a Sigstore bundle" ;;
+  esac
   exit 0
 fi
 if [ "${FAKE_COSIGN:-ok}" != ok ]; then
@@ -1417,6 +1485,7 @@ case $sub in
       # and the digest it signed (fakeSelftest), a blob with other bytes or another identity is refused.
       # Like the real cosign, verify-blob reads it from v2.4.0 (older: an unknown flag), and with
       # --trusted-root a cosign before v2.6.0 still fetches the trust root from TUF (no network here)
+      [ "${FAKE_COSIGN_NO_BUNDLE_FLAG:-}" = 1 ] && { echo "Error: unknown flag: --new-bundle-format" >&2; exit 1; }
       case "${FAKE_COSIGN_VERSION-v3.0.6}" in
         v1.* | v2.[0-3].*) echo "Error: unknown flag: --new-bundle-format" >&2; exit 1 ;;
         v2.[45].*)
@@ -1449,7 +1518,7 @@ case $sub in
           exit 1
         fi
       fi
-      want="$wf/release.yml@refs/tags/v9.9.9"
+      want="$wf/release.yml@refs/tags/${FAKE_COSIGN_TAG:-v9.9.9}"
     fi
     ;;
   verify)
@@ -1459,8 +1528,8 @@ case $sub in
     esac
     if [ "${#d}" != 64 ]; then echo "Error: fake cosign: not verified by digest: $last" >&2; exit 1; fi
     case $last in
-      */charts/*) want="$wf/release.yml@refs/tags/v9.9.9" ;;
-      *) want="$wf/docker-publish.yml@refs/tags/v9.9.9" ;;
+      */charts/*) want="$wf/release.yml@refs/tags/${FAKE_COSIGN_TAG:-v9.9.9}" ;;
+      *) want="$wf/docker-publish.yml@refs/tags/${FAKE_COSIGN_TAG:-v9.9.9}" ;;
     esac
     ;;
   *) echo "Error: fake cosign: unexpected subcommand $sub" >&2; exit 1 ;;
@@ -1748,7 +1817,8 @@ self_test() {
   st_count "$WORK/st/cosign.log" '^verify --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/docker-publish\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com registry\.test/keyorix/keyorix-[a-z0-9-]+@sha256:[0-9a-f]{64}$' 6
   st_count "$WORK/st/cosign.log" '^verify --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com registry\.test/keyorix/charts/keyorix[a-z0-9-]*@sha256:[0-9a-f]{64}$' 3
   st_count "$WORK/st/cosign.log" '^verify-blob --new-bundle-format --bundle [^ ]+/checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/\.github/workflows/release\.yml@refs/tags/v9\.9\.9 --certificate-oidc-issuer https://token\.actions\.githubusercontent\.com [^ ]+/checksums\.txt$' 1
-  st_count "$WORK/st/cosign.log" '^verify' 11
+  # 12 = 1 .sig/.pem + 1 bundle + 1 `verify-blob --new-bundle-format --help` flag probe + 6 images + 3 charts
+  st_count "$WORK/st/cosign.log" '^verify' 12
   # signed under another OIDC issuer: cosign refuses, every signature check FAILs
   PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_SIGNER_ISSUER=https://accounts.google.com st_run issuer 1 "${base[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_expect "$ST_OUT" FAIL release.signature.cosign
@@ -1818,15 +1888,15 @@ self_test() {
   chmod 600 "$WORK/st/bundle-unread/assets/$BUNDLE"
   # no bundle (the v0.97.0 shape): a SKIP that says why, never a PASS. The signer is still proven by
   # release.signature.cosign (.sig/.pem), so this SKIP is not a missing signature check: --allow-skip covers it
-  st_world "$WORK/st/bundle-none"
+  ST_TAG=v0.97.0 st_world "$WORK/st/bundle-none"
   rm "$WORK/st/bundle-none/assets/$BUNDLE"
-  PATH="$WORK/st/bin:$PATH" st_run bundle-none 2 "${base[@]}" "${sb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=v0.97.0 st_run bundle-none 2 "${base[@]}" "${sb[@]}" --trusted-root "$WORK/st/trusted_root.json" --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v0.97.0
   st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +no checksums\.txt\.sigstore\.json: a release made before the bundle' 1
   st_expect "$ST_OUT" PASS release.signature.cosign
   st_expect "$ST_OUT" PASS release.assets
   st_count "$ST_OUT" '^FAIL ' 0
   st_count "$ST_OUT" '^PASS +release\.signature\.bundle' 0
-  PATH="$WORK/st/bin:$PATH" st_run bundle-none-allow 0 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=v0.97.0 st_run bundle-none-allow 0 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v0.97.0
   st_count "$ST_OUT" 'SIGNATURES NOT VERIFIED' 0
   # good bundle, no cosign: a signature SKIP with the command to run, never covered by --allow-skip
   st_run bundle-nocosign 2 "${base[@]}" "${sb[@]}" --no-cosign --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
@@ -1850,10 +1920,34 @@ self_test() {
   st_expect "$ST_OUT" FAIL release.signature.bundle
   st_count "$ST_OUT" 'none of the expected identities matched' 1
   # no bundle: the pre-bundle SKIP of 13b becomes a FAIL; release.assets is not the check that reports it
-  PATH="$WORK/st/bin:$PATH" st_run rb-none 1 "${base[@]}" "${rb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v9.9.9
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=v0.97.0 st_run rb-none 1 "${base[@]}" "${rb[@]}" --allow-skip --assets-dir "$WORK/st/bundle-none/assets" --fixtures "$WORK/st/bundle-none/fx" v0.97.0
   st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +no checksums\.txt\.sigstore\.json and --require-bundle' 1
   st_count "$ST_OUT" '^FAIL ' 1
   st_expect "$ST_OUT" PASS release.signature.cosign
+  # the downgrade gap (REVIEW-6426-DEEP-2 LOW-1): without --require-bundle a release AFTER v0.97.0 that
+  # lacks the bundle is a FAIL too (release.assets and release.signature.bundle), never the pre-bundle
+  # SKIP, even with --allow-skip. v0.98.0-rc.1 counts as after v0.97.0; v0.97.0-rc.1 does not.
+  local dg
+  for dg in v9.9.9 v0.98.0-rc.1 v0.97.1 v0.97.0.1; do
+    ST_TAG=$dg st_world "$WORK/st/dg-$dg"
+    rm "$WORK/st/dg-$dg/assets/$BUNDLE"
+    PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=$dg st_run "dg-$dg" 1 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/dg-$dg/assets" --fixtures "$WORK/st/dg-$dg/fx" "$dg"
+    st_count "$ST_OUT" '^FAIL +release\.assets +1 missing, 0 unexpected' 1
+    st_count "$ST_OUT" "^FAIL +release\\.signature\\.bundle +no checksums\\.txt\\.sigstore\\.json: .* is after v0\\.97\\.0 and every such release publishes it" 1
+    st_count "$ST_OUT" '^SKIP +release\.signature\.bundle' 0
+    st_count "$ST_OUT" 'a release made before the bundle' 0
+  done
+  local dp
+  for dp in v0.97.0 v0.97.0-rc.1 v0.96.3; do
+    ST_TAG=$dp st_world "$WORK/st/dp-$dp"
+    rm "$WORK/st/dp-$dp/assets/$BUNDLE"
+    PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_TAG=$dp st_run "dp-$dp" 0 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/dp-$dp/assets" --fixtures "$WORK/st/dp-$dp/fx" "$dp"
+    st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +no checksums\.txt\.sigstore\.json: a release made before the bundle' 1
+    st_count "$ST_OUT" '^FAIL ' 0
+  done
+  # a tag that is not vX.Y.Z[-pre] is refused (usage, exit 3) and named, never treated as a pre-bundle release
+  st_run tag-bad 3 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v0.97
+  st_count "$WORK/st/tag-bad.err" "TAG must look like v1\\.2\\.3, got 'v0\\.97'" 1
   # no cosign: a SKIP with the command to run (13b: bundle-nocosign), a FAIL with --require-bundle
   st_run rb-nocosign 1 "${base[@]}" "${rb[@]}" --no-cosign --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign not installed \(or --no-cosign\) and --require-bundle: checksums\.txt\.sigstore\.json NOT verified\. Install cosign >= 3 and run: cosign verify-blob --new-bundle-format --bundle checksums\.txt\.sigstore\.json --certificate-identity https://github\.com/selftest/keyorix/' 1
@@ -1868,6 +1962,25 @@ self_test() {
   st_count "$WORK/st/cosign-old.log" '^verify-blob --certificate' 1
   PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.2.4 st_run rb-old 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign v2\.2\.4 is older than v2\.4\.0, .*and --require-bundle' 1
+  # LOW-3: a cosign that reports a new enough version but does not know --new-bundle-format (fake: the flag is
+  # rejected by `verify-blob --new-bundle-format --help`) is named as too old BEFORE the check runs, never reported
+  # as a bad bundle ("unknown flag" would otherwise read as FAIL of the bundle)
+  : >"$WORK/st/cosign-noflag.log"
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_NO_BUNDLE_FLAG=1 FAKE_COSIGN_LOG="$WORK/st/cosign-noflag.log" st_run bundle-noflag 2 "${base[@]}" "${sb[@]}" --allow-skip --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^SKIP +release\.signature\.bundle +cosign too old for bundle verification \(verify-blob reads the bundle from v2\.4\.0' 1
+  st_count "$ST_OUT" '^FAIL ' 0
+  st_count "$ST_OUT" 'unknown flag' 0
+  st_count "$WORK/st/cosign-noflag.log" '^verify-blob --new-bundle-format --help$' 1
+  st_count "$WORK/st/cosign-noflag.log" '^verify-blob .*--bundle' 0
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_NO_BUNDLE_FLAG=1 st_run rb-noflag 1 "${base[@]}" "${rb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_count "$ST_OUT" '^FAIL +release\.signature\.bundle +cosign too old for bundle verification \(verify-blob reads the bundle from v2\.4\.0.*and --require-bundle' 1
+  st_count "$ST_OUT" 'unknown flag' 0
+  # HIGH-1: cosign >= v3.1.0 hides the deprecated --new-bundle-format from `verify-blob --help` but still
+  # accepts it: the probe parses the flag instead of reading the help, so v3.1.1 PASSes (also with --require-bundle)
+  PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v3.1.1 st_run bundle-v311 2 "${base[@]}" "${sb[@]}" "${rb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
+  st_expect "$ST_OUT" PASS release.signature.bundle
+  st_count "$ST_OUT" '^FAIL ' 0
+  st_count "$ST_OUT" 'cosign too old' 0
   # cosign 2.5.2 (what release.yml signs with) verifies the bundle, but with --trusted-root it would still
   # fetch the trust root from TUF: a SKIP (FAIL with --require-bundle) that names the reason; v2.6.0 PASSes
   PATH="$WORK/st/bin:$PATH" FAKE_COSIGN_VERSION=v2.5.2 st_run bundle-252 2 "${base[@]}" "${sb[@]}" --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
@@ -2132,9 +2245,18 @@ self_test() {
   repo_root="$(dirname "$SELF")/../.."
   if have make && [ -f "$repo_root/Makefile" ] && [ -f "$repo_root/.github/workflows/release.yml" ]; then
     make -n -C "$repo_root" release VERSION=v9.9.9 -o populate-webui-dist >"$WORK/st/make.out" 2>/dev/null
-    awk '/- name: Sign checksums\.txt/{f=1;next} f && /^ *- name:/{f=0} f' "$repo_root/.github/workflows/release.yml" |
-      grep -Eo 'dist/[A-Za-z0-9._-]+' | sed 's|^dist/||' >"$WORK/st/sign.names" || true
+    st_sign_step "$repo_root/.github/workflows/release.yml" >"$WORK/st/sign.step"
+    grep -Eo 'dist/[A-Za-z0-9._-]+' "$WORK/st/sign.step" | sed 's|^dist/||' >"$WORK/st/sign.names" || true
     sort -u "$WORK/st/sign.names" >"$WORK/st/sign.uniq"
+    # LOW-A: the names above are read from literal dist/ tokens. A cosign output built from a variable
+    # (dist/$NAME.sig, --bundle "$OUT") would hide a name from that reading, so it fails this test
+    if st_sign_varbuilt "$WORK/st/sign.step"; then
+      ST_BAD=$((ST_BAD + 1))
+      printf '  SELF-TEST MISMATCH: a cosign output line of the "Sign checksums.txt" step builds its path from a variable; write the dist/ names literally so this test can read them:\n' >&2
+      grep -En -e '--(output[A-Za-z-]*|bundle)([ =]|$).*\$[{A-Za-z_]' "$WORK/st/sign.step" >&2
+    else
+      ST_OK=$((ST_OK + 1))
+    fi
     if [ "$(wc -l <"$WORK/st/sign.uniq")" -ge 3 ]; then
       ST_OK=$((ST_OK + 1))
     else
@@ -2162,17 +2284,36 @@ self_test() {
   log "self-test 20b/20: #6420: a release with $BUNDLE (33 assets) and a pre-bundle release (32, the v0.97.0 shape) both pass release.assets"
   st_run assets33 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/ok/assets" --fixtures "$WORK/st/ok/fx" v9.9.9
   st_count "$ST_OUT" '^PASS +release\.assets +all 33 expected assets present \(14 binaries, 15 SBOMs, checksums\.txt, \.sig, \.pem, \.sigstore\.json\)$' 1
-  st_world "$WORK/st/prebundle"
+  ST_TAG=v0.97.0 st_world "$WORK/st/prebundle"
   rm "$WORK/st/prebundle/assets/$BUNDLE"
-  st_run assets32 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v9.9.9
+  st_run assets32 2 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v0.97.0
   st_count "$ST_OUT" '^PASS +release\.assets +all 32 expected assets present .*no checksums\.txt\.sigstore\.json: a release made before the bundle' 1
   st_count "$ST_OUT" '^FAIL ' 0
   # the bundle next to an unknown file: the unknown one is still reported, the bundle is not
   printf 'x\n' >"$WORK/st/prebundle/assets/checksums.txt.bundle"
-  st_run assets32-extra 1 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v9.9.9
+  st_run assets32-extra 1 "${base[@]}" --offline --no-cosign --skip-images --skip-charts --assets-dir "$WORK/st/prebundle/assets" --fixtures "$WORK/st/prebundle/fx" v0.97.0
   st_count "$ST_OUT" '^FAIL +release\.assets +0 missing, 1 unexpected of 32 expected assets' 1
   st_count "$ST_OUT" 'unexpected .*: checksums\.txt\.bundle$' 1
   rm "$WORK/st/prebundle/assets/checksums.txt.bundle"
+
+  log "self-test 20c/20: LOW-A: a cosign output path built from a variable in the sign step makes 20/20 fail (it reads literal dist/ names only)"
+  local sv="$WORK/st/sign-var.yml"
+  {
+    printf '      - name: Sign checksums.txt (keyless)\n        run: |\n          N=checksums.txt\n          cosign sign-blob --yes \\\n'
+    printf '            --output-signature dist/checksums.txt.sig \\\n            --output-certificate dist/checksums.txt.pem \\\n'
+    printf '            --new-bundle-format \\\n            --bundle dist/$N.sigstore.json \\\n            dist/checksums.txt\n'
+    printf '      - name: Publish\n        run: true\n'
+  } >"$sv"
+  st_sign_step "$sv" >"$WORK/st/sign-var.step"
+  st_sign_varbuilt "$WORK/st/sign-var.step" && ST_OK=$((ST_OK + 1)) || { ST_BAD=$((ST_BAD + 1)); printf '  SELF-TEST MISMATCH: dist/$N.sigstore.json in a --bundle line was not detected as variable-built\n' >&2; }
+  sed 's|dist/\$N\.sigstore\.json|dist/${N}.sigstore.json|' "$sv" >"$WORK/st/sign-var2.yml"
+  st_sign_step "$WORK/st/sign-var2.yml" >"$WORK/st/sign-var2.step"
+  st_sign_varbuilt "$WORK/st/sign-var2.step" && ST_OK=$((ST_OK + 1)) || { ST_BAD=$((ST_BAD + 1)); printf '  SELF-TEST MISMATCH: dist/${N}.sigstore.json was not detected as variable-built\n' >&2; }
+  # the literal step (the shape release.yml has today) is clean, and the for-loop/error lines of the real step do not trip it
+  sed 's|dist/\$N\.sigstore\.json|dist/checksums.txt.sigstore.json|' "$sv" >"$WORK/st/sign-lit.yml"
+  printf '          for f in dist/checksums.txt.sig; do\n            [ -s "$f" ] || { echo "::error::cosign did not write $f"; exit 1; }\n          done\n' >>"$WORK/st/sign-lit.yml"
+  st_sign_step "$WORK/st/sign-lit.yml" >"$WORK/st/sign-lit.step"
+  st_sign_varbuilt "$WORK/st/sign-lit.step" && { ST_BAD=$((ST_BAD + 1)); printf '  SELF-TEST MISMATCH: a literal sign step was flagged as variable-built\n' >&2; } || ST_OK=$((ST_OK + 1))
 
   printf 'self-test: %d assertions passed, %d failed\n' "$ST_OK" "$ST_BAD"
   [ "$ST_BAD" = 0 ] || { log "outputs kept in $WORK/st"; KEEP_WORK=1; return 1; }

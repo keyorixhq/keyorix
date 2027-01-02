@@ -106,6 +106,7 @@ mk_world() { # TAG [PLATFORM [noairgap]]: the files a tag publishes, as far as t
     done >"$d/checksums.txt"
     printf 'sig\n' >"$d/checksums.txt.sig"
     printf 'pem\n' >"$d/checksums.txt.pem"
+    printf '{}\n' >"$d/checksums.txt.sigstore.json" # published after v0.97.0; the gate asks verify-release.sh to require it
 }
 mk_world "$CAND"
 mk_world "$PREV"
@@ -432,6 +433,66 @@ rc=0
 leg_detail verify-release | grep -q 'release.assets' || rc=1
 [ "$(drills_started)" = 0 ] || rc=1
 check "the real verify-release.sh on a directory that is not a full release FAILs the gate, no drill starts (exit $GRC)" "$rc"
+
+# the bundle is part of the gate (RELEASE-VERIFY-TAILS-2): --require-bundle by default for a candidate after
+# v0.97.0, RC_GATE_VERIFY_ARGS only adds to it
+rc=0
+grep -q -- '--require-bundle' "$WORK/rec-green/verify.args" || { echo "  green: $(cat "$WORK/rec-green/verify.args")"; rc=1; }
+[ -s "$WORK/dir-green/$CAND/checksums.txt.sigstore.json" ] || { echo "  the bundle was not downloaded with the candidate"; rc=1; }
+gate bundle-args RC_GATE_VERIFY_ARGS="--skip-images --skip-charts" -- "$CAND" "$PREV"
+grep -q -- '--require-bundle.*--skip-images --skip-charts' "$REC/verify.args" || { echo "  hook args: $(cat "$REC/verify.args")"; rc=1; }
+check "the gate passes --require-bundle to verify-release.sh by default, RC_GATE_VERIFY_ARGS is added after it" "$rc"
+
+# a 32-asset release (the v0.97.0 shape: no checksums.txt.sigstore.json) made as a candidate after v0.97.0. The
+# REAL verify-release.sh runs through a wrapper that only takes the network out (the same flags the hook
+# test above passes, but not through RC_GATE_VERIFY_ARGS, which a sign-off never uses)
+CAND32=v1.0.0-rc.4
+d32="$WORK/assets/$CAND32"
+mkdir -p "$d32"
+for b in keyorix keyorix-server keyorix-migrate; do
+    for oa in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do echo "${b}_${oa}"; done
+done >"$WORK/names32"
+echo keyorix-server-airgap_linux_amd64 >>"$WORK/names32"
+echo keyorix-server-airgap_linux_arm64 >>"$WORK/names32"
+sed 's/$/_sbom.cdx.json/' "$WORK/names32" >"$WORK/sboms32"
+echo keyorix-server_frontend_sbom.cdx.json >>"$WORK/sboms32"
+while IFS= read -r f; do printf 'x %s\n' "$f" >"$d32/$f"; done <"$WORK/names32"
+while IFS= read -r f; do printf '{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"name":"x"}]}\n' >"$d32/$f"; done <"$WORK/sboms32"
+while IFS= read -r f; do printf '%s  %s\n' "$(sha256_of "$d32/$f")" "$f"; done <"$WORK/names32" >"$d32/checksums.txt"
+while IFS= read -r f; do printf '%s  %s\n' "$(sha256_of "$d32/$f")" "$f"; done <"$WORK/sboms32" >>"$d32/checksums.txt"
+printf 'sig\n' >"$d32/checksums.txt.sig"
+printf 'pem\n' >"$d32/checksums.txt.pem"
+[ "$(find "$d32" -type f | wc -l | tr -d ' ')" = 32 ] || { echo "  fixture is not 32 files"; exit 1; }
+cat >"$WORK/stub/real-verify.sh" <<EOF
+#!/usr/bin/env bash
+exec bash "$HERE/verify-release.sh" --offline --no-cosign --no-gh --skip-images --skip-charts "\$@"
+EOF
+chmod +x "$WORK/stub/real-verify.sh"
+gate red-32 RC_GATE_VERIFY_SCRIPT="$WORK/stub/real-verify.sh" -- "$CAND32" "$PREV"
+rc=0
+[ "$GRC" -eq 1 ] || { echo "  exit $GRC"; rc=1; }
+[ "$(leg_status verify-release)" = FAIL ] || { echo "  verify-release leg: '$(leg_status verify-release)'"; rc=1; }
+leg_detail verify-release | grep -q 'release.signature.bundle' || { echo "  detail: $(leg_detail verify-release)"; rc=1; }
+grep -q '^FAIL  *release.signature.bundle  *no checksums.txt.sigstore.json and --require-bundle' "$WORK/dir-red-32/verify-release.txt" || { echo "  bundle line missing in verify-release.txt"; rc=1; }
+grep -q '^RC GATE FAILED' "$GOUT" || rc=1
+[ "$(drills_started)" = 0 ] || rc=1
+check "red: a 32-asset candidate (no checksums.txt.sigstore.json) after v0.97.0 FAILs the gate on release.signature.bundle, no drill starts (exit $GRC)" "$rc"
+
+rc=0
+(
+    # shellcheck source=rc-gate.sh
+    # shellcheck disable=SC1091
+    source "$GATE"
+    set +e
+    for t in v0.98.0-rc.1 v0.97.1 v0.97.0.1 v1.0.0 not-a-tag v0.97; do
+        candidate_needs_bundle "$t" || { echo "  $t must need the bundle"; exit 1; }
+    done
+    for t in v0.97.0 v0.97.0-rc.1 v0.96.3 v0.9.10; do
+        candidate_needs_bundle "$t" && { echo "  $t must not need the bundle"; exit 2; }
+    done
+    exit 0
+) || rc=$?
+check "candidate_needs_bundle: after v0.97.0 (rc of a later version too) and unparsable tags need it, v0.97.0 and lower do not (exit $rc)" "$rc"
 
 # --- 5. fetch_asset and pick_previous on their own ----------------------------------------------------
 rc=0
