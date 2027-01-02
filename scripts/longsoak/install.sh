@@ -122,6 +122,14 @@ host_mode() {
 	log "automatic updates off (a restart mid-soak would be read as a failure)"
 	systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
 	DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql curl >/dev/null
+	# apt normally starts the cluster, but not where a policy-rc.d forbids it.
+	systemctl enable --now postgresql.service
+	local i
+	for i in $(seq 60); do
+		runuser -u postgres -- pg_isready -q && break
+		((i < 60)) || die "PostgreSQL did not start"
+		sleep 1
+	done
 
 	id keyorix >/dev/null 2>&1 || useradd --system --home-dir "$dir" --shell /usr/sbin/nologin keyorix
 	install -d -o keyorix -g keyorix -m 0700 "$dir"
@@ -153,7 +161,17 @@ host_mode() {
 	install -m 0644 "$unit" /etc/systemd/system/keyorix-server.service
 	systemctl daemon-reload
 	systemctl enable --now keyorix-server.service
-	log "keyorix-server.service running; generator needs $dir/soak-state.json and $dir/certs/server.crt"
+	# "active" right after start proves nothing: a refused key exits within a
+	# second (status 78, not restarted). Wait until it answers on the port.
+	for i in $(seq 60); do
+		curl -fsS -o /dev/null --cacert "$dir/certs/server.crt" "https://localhost:$port/health" 2>/dev/null && break
+		if ((i == 60)) || systemctl -q is-failed keyorix-server.service; then
+			systemctl status keyorix-server.service --no-pager -n 20 >&2 || true
+			die "keyorix-server.service does not answer on port $port"
+		fi
+		sleep 1
+	done
+	log "keyorix-server.service serving on port $port; copy $dir/soak-state.json and $dir/certs/server.crt to the generator, then delete the state and $dir/install-secrets/admin_password here"
 }
 
 trial_mode() {
