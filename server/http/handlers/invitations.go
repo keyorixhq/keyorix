@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/keyorixhq/keyorix/internal/core"
 	"github.com/keyorixhq/keyorix/internal/core/storage"
+	"github.com/keyorixhq/keyorix/internal/storage/models"
 )
 
 // ── Invitations ────────────────────────────────────────────────────────────
@@ -34,7 +35,22 @@ func (h *CatalogHandler) ListInvitations(w http.ResponseWriter, r *http.Request)
 		sendError(w, "Error", clientSafe(err), http.StatusInternalServerError, nil)
 		return
 	}
-	sendSuccess(w, map[string]any{"invitations": invitations}, "")
+	items := make([]invitationListItem, 0, len(invitations))
+	for _, inv := range invitations {
+		items = append(items, invitationListItem{ProjectInvitation: inv, MembershipState: inv.State, InviteeEmail: inv.Email})
+	}
+	sendSuccess(w, map[string]any{"invitations": items}, "")
+}
+
+// invitationListItem is one row of the invitations list: the model's own fields
+// unchanged (bare Go names, no json tags) plus two additive snake_case fields.
+// MembershipState repeats State (pending|accepted|revoked|expired, lazily expired
+// by core.ListProjectInvitations) and InviteeEmail repeats Email, under the names
+// the CLI and the memberships list use. Nothing here was not already in the row.
+type invitationListItem struct {
+	*models.ProjectInvitation
+	MembershipState string `json:"membership_state"`
+	InviteeEmail    string `json:"invitee_email"`
 }
 
 // CreateInvitation handles POST /api/v1/projects/{id}/invitations.

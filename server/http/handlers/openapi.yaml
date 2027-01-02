@@ -1844,6 +1844,15 @@ paths:
       responses:
         '200':
           description: "Envelope {data, message}. data.memberships is an array of membership objects (state: invited|identity_verified|provisioned|active|revoked)."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      memberships: {type: array, items: {$ref: '#/components/schemas/ProjectMembership'}}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
     post:
@@ -10157,6 +10166,37 @@ components:
         CreatedAt: {type: string, format: date-time}
         AcceptedAt: {type: string, format: date-time, nullable: true}
         RevokedAt: {type: string, format: date-time, nullable: true}
+        membership_state:
+          type: string
+          enum: [pending, accepted, revoked, expired]
+          description: Same value as State (a pending invitation past its TTL is listed as expired). Added so list clients read one field name on invitations and memberships.
+        invitee_email: {type: string, description: Same value as Email.}
+    ProjectMembership:
+      type: object
+      description: >-
+        A project membership row as listed by GET /projects/{id}/memberships
+        (ADR-022, internal/storage/models.ProjectMembership). The model has no
+        `json:` tags, so the first group of keys are the bare Go field names;
+        membership_state and user_email are additive snake_case fields.
+      properties:
+        ID: {type: integer}
+        ProjectID: {type: integer}
+        UserID: {type: integer}
+        Role: {type: string}
+        State: {type: string, enum: [invited, identity_verified, provisioned, active, revoked]}
+        InvitedBy: {type: integer}
+        InvitedByMachineIdentityID: {type: integer}
+        InvitedAt: {type: string, format: date-time}
+        ActivatedAt: {type: string, format: date-time, nullable: true}
+        RevokedAt: {type: string, format: date-time, nullable: true}
+        UpdatedAt: {type: string, format: date-time}
+        membership_state:
+          type: string
+          enum: [invited, identity_verified, provisioned, active, revoked]
+          description: Same value as State.
+        user_email:
+          type: string
+          description: The member's email. Present only when the caller holds users.read at the project's scope; omitted (not an error) otherwise, and for a user with no live account.
     ProvisionSetupResult:
       type: object
       description: Outcome of provisioning and delivering a setup/accept link (ADR-028, internal/core.ProvisionSetupResult).

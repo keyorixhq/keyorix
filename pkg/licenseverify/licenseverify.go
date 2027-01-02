@@ -338,7 +338,13 @@ func evaluate(token string, reg *trust.KeyRegistry, deploymentID string, grace t
 	// clock set back behind the mark or the floor must not bring back a key that has expired
 	// by then, any more than the licence itself.
 	if _, err := reg.VerifySetAt(trust.PurposeLicense, payload, set, at); err != nil {
-		return Status{State: StateInvalid, Reason: "signature: " + err.Error()}
+		reason := "signature: " + err.Error()
+		// A key refused as expired at the mark or the floor is in date by the host clock: say
+		// which time it was judged at and why, as for the licence's own dates (LICENSE-KEYMARK-1).
+		if clockNote != "" && errors.Is(err, trust.ErrKeyExpired) {
+			reason = joinReason(reason, clockNote)
+		}
+		return Status{State: StateInvalid, Reason: reason}
 	}
 	lic, err := parsePayload(payload)
 	if err != nil {

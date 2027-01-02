@@ -71,7 +71,6 @@ var pendingRegistry = map[string]string{ // #nosec G101 -- operationId keys, not
 	"listComplianceSnapshots":            reasonSchemaNotYetWritten, // get /api/v1/compliance/snapshots
 	"listNotifications":                  reasonSchemaNotYetWritten, // get /api/v1/notifications
 	"listProjectMembers":                 reasonSchemaNotYetWritten, // get /api/v1/projects/{id}/members
-	"listProjectMemberships":             reasonSchemaNotYetWritten, // get /api/v1/projects/{id}/memberships
 	"listRiskExceptions":                 reasonSchemaNotYetWritten, // get /api/v1/risk-exceptions
 	"listSecretAccessRequests":           reasonSchemaNotYetWritten, // get /api/v1/secret-access-requests
 	"listSessions":                       reasonSchemaNotYetWritten, // get /api/v1/auth/sessions
@@ -320,6 +319,7 @@ var exercisingTests = map[string][]string{
 	"listGroups":              {"TestContractPR3_ListGroups"},
 	"listProjectEnvironments": {"TestContractPR3_ListProjectEnvironments"},
 	"listProjectInvitations":  {"TestContractPR3_ListProjectInvitations"},
+	"listProjectMemberships":  {"TestContractMAF1_ListProjectMemberships"},
 	"listRBACAuditLogs":       {"TestContractPR3_ListRBACAuditLogs"},
 	"listRoles":               {"TestContractPR3_ListRoles"},
 	"listUsers":               {"TestContractPR3_ListUsers"},
