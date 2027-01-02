@@ -615,6 +615,7 @@ refusal_legs() {
     if inst_admin "$second" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
         fail "a restore into a NON-EMPTY PostgreSQL database was accepted"
     fi
+    require_populated_refusal "$log" "non-empty target, instance without keys"
     echo "    non-empty target: refused: $(grep -m1 -iE 'not empty|non-empty|already|existing' "$log" | cut -c1-200)"
     echo "    non-empty target: keys/ after the refusal: [$(keys_listing "$second")]"
     [ ! -e "$DRILL_DIR/$second/keys/dek.key" ] && [ ! -e "$DRILL_DIR/$second/keys/kek.salt" ] \
@@ -628,6 +629,7 @@ refusal_legs() {
     if inst_admin "$first" restore --keep-credentials --input "$EXT/backup.tar.gz" >"$log" 2>&1; then
         fail "a second plain restore over a loaded target (same instance) was accepted"
     fi
+    require_populated_refusal "$log" "non-empty target, instance holding its keys"
     mc "$first" table-sums >"$DRILL_DIR/ne-after2.sums" || fail "table-sums after the 2nd refusal"
     cmp -s "$DRILL_DIR/ne-before.sums" "$DRILL_DIR/ne-after2.sums" || fail "the loaded target changed during a refused restore"
     ok "second plain restore over the loaded target (instance holding its keys): refused, B unchanged"
@@ -783,8 +785,7 @@ populated_target_legs() {
             else
                 # a plain restore must be refused BECAUSE the database holds tables (restore_postgres.go
                 # refuseNonEmptyPostgresTarget), not for an unrelated reason such as a bad DSN
-                grep -qE 'already has .* table' "$log" \
-                    || { cat "$log" >&2; fail "the plain-restore refusal does not say the target already has tables (instance $inst)"; }
+                require_populated_refusal "$log" "instance $inst"
             fi
             mc "$pop" table-sums >"$DRILL_DIR/pop-after.sums" || fail "table-sums after the refusal"
             cmp -s "$DRILL_DIR/pop-before.sums" "$DRILL_DIR/pop-after.sums" \

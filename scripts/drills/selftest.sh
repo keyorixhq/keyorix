@@ -324,5 +324,38 @@ grep -qF 'drill_require_same_epoch "$old_epoch" "$new_epoch"' "$HERE/upgrade.sh"
     || { echo "upgrade.sh does not call drill_require_same_epoch in the DRILL_OLD_MAY_START branch"; rc=1; }
 check "upgrade.sh checks the epochs before honouring DRILL_OLD_MAY_START" "$rc"
 
+# --- 12. plain-restore refusals must name the populated target (MIGRATE-CHECK-LEGS-1) ----------------
+# A restore refused for an unrelated reason (bad DSN, missing archive) exits non-zero too, so an exit
+# code alone proves nothing. require_populated_refusal needs "already has N table(s)" in the log and
+# prints the log when it is missing. Fixtures: the real refusal text of restore_postgres.go, and a
+# bad-DSN failure.
+mkdir -p "$WORK/refusal"
+printf 'Error: target Postgres database already has 42 table(s) -- restore refuses to overwrite it (pass --overwrite-existing if you are certain)\n' >"$WORK/refusal/populated.log"
+printf 'Error: check target Postgres database for existing tables: failed to connect to host=127.0.0.1 user=nobody database=nosuchdb: dial error\n' >"$WORK/refusal/bad-dsn.log"
+rc=0
+(require_populated_refusal "$WORK/refusal/populated.log" "selftest") >"$WORK/refusal/green.out" 2>&1 || rc=1
+check "require_populated_refusal accepts the populated-target refusal text" "$rc"
+rc=0
+if (require_populated_refusal "$WORK/refusal/bad-dsn.log" "selftest leg") >"$WORK/refusal/red.out" 2>&1; then rc=1; fi
+# it must fail for THE reason, and print the log it rejected so the operator sees what happened instead
+grep -qF 'does not say the target already has tables (selftest leg)' "$WORK/refusal/red.out" || rc=1
+grep -qF 'nosuchdb' "$WORK/refusal/red.out" || rc=1
+check "require_populated_refusal rejects a refusal for another reason (bad DSN) and prints the log" "$rc"
+rc=0
+if (require_populated_refusal "$WORK/refusal/missing.log" "selftest leg") >/dev/null 2>&1; then rc=1; fi
+check "require_populated_refusal rejects a missing log" "$rc"
+
+# every plain-restore refusal leg of sqlite-to-pg-check.sh calls it after the exit-code check: the two
+# refusal_legs legs and the populated_target_legs loop; none may go back to an inline exit-code-only check
+rc=0
+chk="$HERE/../migrate/sqlite-to-pg-check.sh"
+# shellcheck disable=SC2016 # the patterns are grep -E text, not shell expansions
+for pat in 'require_populated_refusal "\$log" "non-empty target, instance without keys"' \
+    'require_populated_refusal "\$log" "non-empty target, instance holding its keys"' \
+    'require_populated_refusal "\$log" "instance \$inst"'; do
+    [ "$(grep -cE -- "$pat" "$chk")" = "1" ] || { echo "sqlite-to-pg-check.sh does not call exactly once: $pat"; rc=1; }
+done
+check "sqlite-to-pg-check.sh checks the refusal text on all three plain-restore legs" "$rc"
+
 [ "$FAILS" -eq 0 ] || { echo "drills selftest: $FAILS case(s) failed"; exit 1; }
 echo "drills selftest: all cases green"

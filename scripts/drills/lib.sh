@@ -48,6 +48,15 @@ fail() {
 step() { echo "==> $*"; }
 ok() { echo "    ok: $*"; }
 
+# require_populated_refusal <log> <what>: a plain restore into a database that already holds tables must
+# be refused BECAUSE of that (server/admin/restore_postgres.go refuseNonEmptyPostgresTarget: "already has
+# N table(s)"), not for an unrelated reason such as a bad DSN or a missing archive, which also exit
+# non-zero. Prints the captured log and fails when the text is absent.
+require_populated_refusal() {
+    grep -qE 'already has .* table' "$1" \
+        || { cat "$1" >&2; fail "the plain-restore refusal does not say the target already has tables ($2)"; }
+}
+
 # drill_skip <backend> <reason>: a leg this run does not cover. Always the same grep-able line;
 # the drill carries on (a skipped leg is not a failure, a failed one calls fail and exits 1).
 drill_skip() { echo "SKIP $1: $2"; }

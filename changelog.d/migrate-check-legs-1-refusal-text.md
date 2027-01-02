@@ -1,0 +1,2 @@
+### Testing
+- **SQLite to PostgreSQL migration check asserts the refusal text on every plain-restore leg.** `scripts/migrate/sqlite-to-pg-check.sh` now requires "already has N table(s)" in the log of the two non-empty-target restores in its refusal legs (as it already did for the populated-target legs), and prints the log when it is missing, so a restore refused for another reason (for example a bad DSN) no longer passes. The shared check is `require_populated_refusal` in `scripts/drills/lib.sh`, covered by `scripts/drills/selftest.sh`.

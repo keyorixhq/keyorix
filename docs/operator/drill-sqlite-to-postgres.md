@@ -62,8 +62,8 @@ What it does and checks:
    completes like a plain restore, with equal tables and a VALID chain whose head is unchanged.
 
 ```sh
-# three databases: A (migration target), B (target of the kill legs), C (any database the
-# dynamic-secret config points at); each file holds one postgres://user:password@host:port/db
+# three databases: A (migration target), B (target of the kill, refusal and overwrite legs),
+# C (any database the dynamic-secret config points at); each file holds one postgres://user:password@host:port/db
 # URL (never on argv). A and B must be EMPTY.
 MIGRATE_PG_DSN_FILE=a.txt MIGRATE_PG_DSN_FILE2=b.txt MIGRATE_PG_DSN_FILE3=c.txt \
   scripts/migrate/sqlite-to-pg-check.sh
