@@ -130,6 +130,7 @@ func TestEnforcedSetMatchesADR074(t *testing.T) {
 		"listGroups":                    true,
 		"listProjectEnvironments":       true,
 		"listProjectInvitations":        true,
+		"listProjectMemberships":        true,
 		"listRBACAuditLogs":             true,
 		"listRoles":                     true,
 		"listUsers":                     true,
