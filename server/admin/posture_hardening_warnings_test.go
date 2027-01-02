@@ -43,6 +43,9 @@ func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
 		{"password floor", func(c *config.Config) { c.PasswordPolicy.MinLength = &short }, "password_policy.min_length is 6", "raise it"},
 		{"no password history", func(c *config.Config) { c.PasswordPolicy.HistoryCount = &none }, "password_policy.history_count is 0", "set it to 5"},
 		{"personal info accepted", func(c *config.Config) { c.PasswordPolicy.RejectPersonalInfo = &off }, "password_policy.reject_personal_info is off", "set it to true"},
+		{"admin-tier SSO default role", func(c *config.Config) {
+			c.SSO.Providers = []config.SSOProviderConfig{{Name: "okta", AutoProvision: true, DefaultRole: "system_admin"}}
+		}, "sso.providers[okta].default_role is system_admin", "use system_viewer"},
 		{"development CORS", func(c *config.Config) { c.Environment = "development" }, "environment: development", "set environment: production"},
 		{"non-loopback bind", func(c *config.Config) {
 			c.Server.HTTP.Enabled = true

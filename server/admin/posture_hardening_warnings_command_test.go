@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -72,5 +73,39 @@ func TestPostureCommand_WarnsOnPasswordPolicyChecksSwitchedOff(t *testing.T) {
 			want:        "password_policy.reject_personal_info is off: passwords containing the user name or e-mail are accepted; remove it or set it to true",
 			atThreshold: postureFixtureYAML + "password_policy:\n  reject_personal_info: true\n",
 		},
+	})
+}
+
+func postureSSOYAML(autoProvision bool, defaultRole string) string {
+	return postureFixtureYAML + fmt.Sprintf(`sso:
+  enabled: true
+  providers:
+    - name: okta
+      issuer: "https://idp.example.com"
+      client_id: keyorix
+      redirect_url: "https://keyorix.example.com/auth/sso/okta/callback"
+      auto_provision: %t
+      default_role: %s
+`, autoProvision, defaultRole)
+}
+
+// #6526: a JIT default_role that makes every new SSO user an administrator.
+func TestPostureCommand_WarnsOnAdminTierSSODefaultRole(t *testing.T) {
+	var cases []postureWarnCase
+	for _, role := range []string{"super_admin", "admin", "system_admin"} {
+		cases = append(cases, postureWarnCase{
+			name:        role,
+			key:         "default_role",
+			past:        postureSSOYAML(true, role),
+			want:        "sso.providers[okta].default_role is " + role + ", an admin-tier role: every JIT-provisioned SSO user becomes an administrator; use system_viewer",
+			atThreshold: postureSSOYAML(true, "system_viewer"),
+		})
+	}
+	runPostureWarnCases(t, cases)
+
+	t.Run("no JIT provisioning, no grant, no warning", func(t *testing.T) {
+		for _, line := range postureWarnLines(t, postureSSOYAML(false, "system_admin")) {
+			assert.NotContains(t, line, "default_role")
+		}
 	})
 }

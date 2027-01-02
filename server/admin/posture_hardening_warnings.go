@@ -2,6 +2,8 @@ package admin
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/keyorixhq/keyorix/internal/config"
@@ -22,6 +24,7 @@ const (
 // fix, never counted toward the exit code.
 func collectHardeningWarnings(cfg *config.Config, report *postureReport) {
 	warnPasswordPolicyFloor(cfg, report)
+	warnSSOAdminDefaultRole(cfg, report)
 	warnDevelopmentCORS(cfg, report)
 	warnNonLoopbackBind(cfg, report)
 	warnAuditDurabilityStandard(cfg, report)
@@ -43,6 +46,25 @@ func warnPasswordPolicyFloor(cfg *config.Config, report *postureReport) {
 	if r.HistoryCount <= 0 {
 		report.warn(fmt.Sprintf("password_policy.history_count is %d: users can reuse their previous passwords; set it to %d (the built-in default) or more",
 			r.HistoryCount, rules.DefaultPasswordPolicy().HistoryCount))
+	}
+}
+
+// ssoAdminDefaultRoles are the built-in install-wide administrator roles. A
+// project role such as project_admin is not listed: JIT provisioning refuses a
+// project-only default_role, so it grants nothing.
+var ssoAdminDefaultRoles = []string{"super_admin", "admin", "system_admin"}
+
+// warnSSOAdminDefaultRole reports a provider that JIT-creates accounts and
+// gives each of them an administrator role. auto_provision itself is the
+// registry entry sso.providers.insecure_auto_provision_sso_users.
+func warnSSOAdminDefaultRole(cfg *config.Config, report *postureReport) {
+	for _, p := range cfg.SSO.Providers {
+		role := strings.TrimSpace(p.DefaultRole)
+		if !p.AutoProvision || !slices.Contains(ssoAdminDefaultRoles, role) {
+			continue
+		}
+		report.warn(fmt.Sprintf("sso.providers[%s].default_role is %s, an admin-tier role: every JIT-provisioned SSO user becomes an administrator; use system_viewer",
+			p.Name, role))
 	}
 }
 
