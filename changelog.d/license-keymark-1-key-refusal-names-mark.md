@@ -1,0 +1,2 @@
+### Security
+- **A licence refused because its signing key ran out by the recorded clock mark now says so.** The server judges the key at the latest of the host clock, the mark less a day and the time floor. When that refuses the key, the `invalid` reason now goes on with the `WARNING` that names the host clock, the mark (or the floor), the time used and `keyorix-server admin license-clock-reset`, as for a licence judged at the mark. A key refused by the host clock alone, and other signature errors, read as before.
