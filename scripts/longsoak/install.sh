@@ -189,11 +189,16 @@ trial_mode() {
 	sudo docker run -d --name "$pg" --cpuset-cpus "$cpus" --memory "${KXI_PG_MEM:-768M}" \
 		-e POSTGRES_HOST_AUTH_METHOD=trust -v "$dir/pgsock:/var/run/postgresql" -v "$dir/pgdata:/var/lib/postgresql/data" \
 		"$image" -c listen_addresses= -c max_wal_size="${KXI_PG_MAX_WAL:-128MB}" >/dev/null
+	# The image's first start runs a temporary server for initdb and stops it
+	# again; pg_isready can catch that one just before it goes. Wait for the
+	# entrypoint's end-of-init line first.
 	local i
-	for ((i = 0; i < 60; i++)); do
-		sudo docker exec "$pg" pg_isready -q -U postgres 2>/dev/null && break
+	for ((i = 0; i < 90; i++)); do
+		grep -q 'PostgreSQL init process complete' <<<"$(sudo docker logs "$pg" 2>&1)" &&
+			sudo docker exec "$pg" pg_isready -q -U postgres 2>/dev/null && break
 		sleep 1
 	done
+	((i < 90)) || die "PostgreSQL in $pg did not start; see docker logs $pg"
 	sudo docker exec "$pg" psql -XAtq -U postgres -c "create role $KXI_NAME login" -c "create database $KXI_NAME owner $KXI_NAME" >/dev/null
 
 	init_instance "$dir" "$KXI_PORT" "$KXI_GRPC_PORT" "127.0.0.1" "host=$dir/pgsock user=$KXI_NAME dbname=$KXI_NAME sslmode=disable"
