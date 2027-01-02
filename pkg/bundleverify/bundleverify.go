@@ -1080,11 +1080,35 @@ func writeFileNoFollow(dir, name string, data []byte, perm os.FileMode) error {
 	return f.Close()
 }
 
+// maxNoFollowRead caps what readFileNoFollow reads: its files (the import record, the installed
+// version marker, the install state) are a few KB, so a larger file is refused, not buffered.
+const maxNoFollowRead = 4 << 20
+
+// readFileNoFollow reads a small regular file in dir. O_NOFOLLOW guards the final component only
+// (the directory components are followed, or were verified by the caller). O_NONBLOCK keeps
+// open(2) on a FIFO from waiting for a writer, and the Fstat then refuses anything that is not a
+// regular file, so a FIFO, device or socket in the directory cannot hang the caller (the server
+// boot reads the record through here). The read is capped at maxNoFollowRead.
 func readFileNoFollow(dir, name string) ([]byte, error) {
-	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|unix.O_NOFOLLOW, 0) // #nosec G304 -- dir verified symlink-free by mkdirAllNoSymlink; O_NOFOLLOW guards the final component
+	p := filepath.Join(dir, name)
+	f, err := os.OpenFile(p, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0) // #nosec G304 -- O_NOFOLLOW guards the final component; O_NONBLOCK plus the regular-file check below keep a FIFO from blocking
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	return io.ReadAll(f)
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", p)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxNoFollowRead+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxNoFollowRead {
+		return nil, fmt.Errorf("%s: larger than %d bytes", p, maxNoFollowRead)
+	}
+	return b, nil
 }

@@ -27,7 +27,7 @@ func TestRequestPasswordReset(t *testing.T) {
 		anyAudit(ms)
 		return c, ms
 	}
-	activeUser := &models.User{ID: 9, Email: email, DisplayName: "Rhea", AccountState: AccountActive}
+	activeUser := &models.User{ID: 9, Email: email, DisplayName: "Rhea", IsActive: true, AccountState: AccountActive}
 
 	t.Run("active account: issues a password_reset_link and delivers it", func(t *testing.T) {
 		// #117: issue+deliver now runs detached in a background goroutine so the
@@ -69,7 +69,7 @@ func TestRequestPasswordReset(t *testing.T) {
 		fake := &fakeDeliverer{}
 		c, ms := newCore(fake)
 		ms.On("GetUserByEmail", ctx, email).Return(
-			&models.User{ID: 9, Email: email, AccountState: AccountSuspended}, nil)
+			&models.User{ID: 9, Email: email, IsActive: true, AccountState: AccountSuspended}, nil)
 
 		require.NoError(t, c.RequestPasswordReset(ctx, email))
 		assert.False(t, fake.called)
@@ -180,7 +180,7 @@ func TestRequestPasswordReset_PanicInDetachedGoroutineDoesNotCrash(t *testing.T)
 	c.SetCredentialDelivery(panicker, testBaseURL)
 	anyAudit(ms)
 
-	activeUser := &models.User{ID: 11, Email: email, DisplayName: "Panicker", AccountState: AccountActive}
+	activeUser := &models.User{ID: 11, Email: email, DisplayName: "Panicker", IsActive: true, AccountState: AccountActive}
 	ms.On("GetUserByEmail", ctx, email).Return(activeUser, nil)
 	ms.On("CountSetupTokensSince", ctx, SetupPurposePasswordResetLink, email, fixed.Add(-24*time.Hour)).Return(int64(0), nil)
 	ms.On("CountSetupTokensSince", ctx, SetupPurposePasswordResetLink, email, fixed.Add(-resendMinInterval)).Return(int64(0), nil)
