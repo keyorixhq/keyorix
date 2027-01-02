@@ -97,16 +97,13 @@ func hostileSIEMAcked(provider Provider, status int, body []byte, complete bool)
 // do a frame or an encoding without a fault (issue #6435: gzip-corrupt +
 // cl-too-short). slow-drip answers with its own well-formed Content-Length framing
 // and never writes the frame, so only the encoding can have made it incomplete.
-// Not whole: dup-cl without a fault, on any status and even when the harness says
-// Complete (net/http rejects conflicting Content-Length values before it looks at
-// the status), faults that stop the headers (hang, garbage, tls-alert,
-// accept-close, partial-headers-hang), and any other status.
+// Not whole: dup-cl without a fault, on any status (net/http rejects conflicting
+// Content-Length values before it looks at the status; the harness records it as
+// incomplete on every status, so Complete=false already answers it except on a 204,
+// where the dup-cl exclusion below is what keeps it out), faults that stop the
+// headers (hang, garbage, tls-alert, accept-close, partial-headers-hang), and any
+// other status.
 func hostileSIEMDelivered(rec hostile.Served, p hostile.Program) bool {
-	if rec.Active && p.Frame == hostileFrameDupCL && p.Fault == 0 {
-		// Written as framed: net/http rejects the conflicting Content-Length values on every
-		// status, while the harness keeps Complete for them unless an encoding cleared it.
-		return false
-	}
 	if rec.Complete {
 		return true
 	}
@@ -298,8 +295,7 @@ func TestSIEMHostileDeliveredRule(t *testing.T) {
 		{"204 gzip-corrupt encoding + cl-too-short frame (#6435)", rec(204, false), hostile.Program{Enc: 3, Frame: 3}, true},
 		{"204 chunk-bad-size frame, no encoding", rec(204, false), hostile.Program{Frame: 5}, true},
 		{"204 dup-cl frame, no encoding", rec(204, false), hostile.Program{Frame: 4}, false},
-		{"200 dup-cl frame the harness marks complete", rec(200, true), hostile.Program{Frame: 4}, false},
-		{"204 dup-cl frame the harness marks complete", rec(204, true), hostile.Program{Frame: 4}, false},
+		{"200 dup-cl frame", rec(200, false), hostile.Program{Frame: 4}, false},
 		{"200 dup-cl frame under slow-drip (frame not written)", rec(200, true), hostile.Program{Frame: 4, Fault: 5}, true},
 		{"200 gzip-corrupt encoding + cl-too-short frame", rec(200, false), hostile.Program{Enc: 3, Frame: 3}, false},
 		{"202 cl-too-short frame + gzip", rec(202, false), hostile.Program{Enc: 1, Frame: 3}, false},
