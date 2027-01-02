@@ -434,18 +434,9 @@ func RotateWithPassphrase(cfg *config.Config, confirm bool, dryRun bool, passphr
 	return nil
 }
 
-// DryRunRotation previews what a real "rotate" would touch — table names and row
-// counts — WITHOUT making any changes to the database or the DEK, and without
-// requiring --confirm. It uses the SAME shared-key-lock local operation pattern as
-// status/validate/fix-perms/upgrade-aad (refused only while a live server or an
-// in-progress rotation/migrate-provider holds the key directory exclusively), not
-// the exclusive lock a real rotation takes — a dry run never writes the DEK, so it
-// does not need to exclude a live server the way an actual rotation does.
-func DryRunRotation(cfg *config.Config, passSrc crypto.PassphraseSource) error {
-	passphrase, err := resolveMasterPassphrase(cfg, passSrc, nil)
-	return withResolvedPassphrase(passphrase, err, func(p []byte) error { return dryRunRotation(cfg, string(p)) })
-}
-
+// dryRunRotation previews what a real rotate would touch (table names and row counts)
+// without changing the database or the DEK. It takes the shared key lock like
+// status/validate, not the exclusive lock a real rotation takes.
 func dryRunRotation(cfg *config.Config, passphrase string) error {
 	baseDir, _ := os.Getwd()
 	service, err := InitLocalKeyOpService(cfg, baseDir, passphrase, false)

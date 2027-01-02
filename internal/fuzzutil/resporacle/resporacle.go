@@ -15,7 +15,6 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/keyorixhq/keyorix/internal/fuzzutil/retrofit"
@@ -229,18 +228,4 @@ func ExistenceShape(absent, forbidden Exchange) []Finding {
 		return nil
 	}
 	return []Finding{{Class: ClassExistShape, Severity: "medium", Where: "response", Digest: digest([]byte(why))}}
-}
-
-// Classes returns the sorted distinct classes of fs (for logs).
-func Classes(fs []Finding) []string {
-	m := map[string]bool{}
-	for _, f := range fs {
-		m[f.Class] = true
-	}
-	var out []string
-	for c := range m {
-		out = append(out, c)
-	}
-	sort.Strings(out)
-	return out
 }
