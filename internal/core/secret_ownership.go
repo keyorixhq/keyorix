@@ -177,7 +177,7 @@ func (c *KeyorixCore) transferOwnership(ctx context.Context, secretID, newOwnerI
 	// transfers nothing.
 	var sharesReassigned int64
 	sink := &auditForwardSink{}
-	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	err = txConflictFault(c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 		// ADR-139: ownership is an authority grant; the actor's liveness again, on
 		// its locked row (actorActiveFence). Covers the single and the bulk transfer.
 		if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorKind == ActorTypeMachine)); err != nil {
@@ -202,7 +202,7 @@ func (c *KeyorixCore) transferOwnership(ctx context.Context, secretID, newOwnerI
 			description: fmt.Sprintf("transferred ownership of secret %q from user %d to user %d (%d share record(s) re-owned)", secret.Name, oldOwner, newOwnerID, sharesReassigned),
 			diff:        string(detail),
 		})
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}

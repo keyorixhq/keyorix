@@ -486,7 +486,7 @@ func (c *KeyorixCore) activateBreakGlassLocked(
 	// preventive gate during a genuine incident — see that function's doc comment
 	// (jit_access.go).
 	var activation *models.BreakGlassActivation
-	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		a, err := c.grantBreakGlassTx(ctx, tx, userID, projectID, role, justification, now, expiresAt, scope, false)
 		if err != nil {
 			return err
@@ -494,7 +494,7 @@ func (c *KeyorixCore) activateBreakGlassLocked(
 		c.auditBreakGlassActivationOn(ctx, tgt, a, scope)
 		activation = a
 		return nil
-	})
+	}))
 	if err == nil {
 		return activation, nil
 	}

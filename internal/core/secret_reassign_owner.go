@@ -17,7 +17,9 @@ import (
 // ReassignOwnedSecrets transfers every secret in projectID currently owned by
 // fromOwnerID to toOwnerID, returning the number reassigned. Secrets whose individual
 // transfer is unauthorized or fails are skipped (best-effort, like the project-wide
-// suspend), so a partial failure does not abort the rest. Each reassignment goes
+// suspend), so a partial failure does not abort the rest; a refused actor and a
+// retryable fault (ErrStorageReadUnavailable) stop the run and are returned. Each
+// reassignment goes
 // through transferOwnership (secret_ownership.go) — the same shared primitive
 // TransferSecretOwnership uses — so it is subject to the SAME authorization rules,
 // including the new-owner write-tier ceiling and the recovery-path roles.assign
@@ -78,6 +80,15 @@ func (c *KeyorixCore) ReassignOwnedSecrets(ctx context.Context, actorKind string
 				// ADR-139: the actor was restricted mid-run; every later secret would
 				// be refused the same way, and a skip would read as "nothing to move".
 				// The summary and the attempted row below still cover what moved.
+				refused = err
+				break
+			}
+			if IsStorageReadUnavailable(err) {
+				// ACCOUNT-STATE-TAILS-2: a retryable fault (a transaction
+				// conflict, tx_conflict.go, or storage unavailable) is not a
+				// per-secret refusal; skipping it would report the secret as
+				// having nothing to move. Stop and answer it, so the caller
+				// retries the rest.
 				refused = err
 				break
 			}

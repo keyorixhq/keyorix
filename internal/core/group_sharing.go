@@ -80,7 +80,7 @@ func (c *KeyorixCore) ShareSecretWithGroup(ctx context.Context, req *GroupShareS
 	// Store the share record and its group_share_created row in ONE
 	// transaction (AUDIT-TX-2): the grant never commits unaudited.
 	var createdShare *models.ShareRecord
-	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	if err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		var err error
 		if createdShare, err = tx.CreateShareRecord(ctx, shareRecord); err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
@@ -98,7 +98,7 @@ func (c *KeyorixCore) ShareSecretWithGroup(ctx context.Context, req *GroupShareS
 			ShareID:     createdShare.ID,
 		})
 		return nil
-	}); err != nil {
+	})); err != nil {
 		// A group deleted between the scope check and the write: the same answer as a
 		// group outside the project (#4641).
 		if errors.Is(err, storage.ErrGroupNotFound) {

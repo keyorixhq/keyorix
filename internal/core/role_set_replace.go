@@ -109,7 +109,7 @@ func (c *KeyorixCore) replaceUserRoleSet(ctx context.Context, r roleSetReplace) 
 			ceilingRefused = errors.Is(err, ErrPermissionDenied)
 			return err
 		}
-		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			// NAMEDLOCK-OVERLAP-2 (txFence): the user's row first; applyRoleSetOn
 			// re-reads the set and re-runs the separation-of-duties check after it.
 			if err := lockUserRowsOn(ctx, tx, r.userID); err != nil {
@@ -121,7 +121,7 @@ func (c *KeyorixCore) replaceUserRoleSet(ctx context.Context, r roleSetReplace) 
 			}
 			_, err := c.applyRoleSetOn(ctx, tx, tgt, r, nil, add, true) // additions only
 			return err
-		})
+		}))
 	})
 	if errors.Is(err, errRoleSetNothingToAdd) {
 		return nil
@@ -316,7 +316,7 @@ func (c *KeyorixCore) swapUserRoleSet(ctx context.Context, r roleSetReplace, rem
 		if err := c.requireGranterHoldsRoleSet(ctx, r, add); err != nil {
 			return err
 		}
-		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			// NAMEDLOCK-OVERLAP-2 (txFence): the project's key and the swap's own
 			// last-admin verdict (the removals AND the additions) through tx, then
 			// the user's row for the separation-of-duties re-check.
@@ -336,7 +336,7 @@ func (c *KeyorixCore) swapUserRoleSet(ctx context.Context, r roleSetReplace, rem
 			var err error
 			removed, err = c.applyRoleSetOn(ctx, tx, tgt, r, inSet(remove), add, true)
 			return err
-		})
+		}))
 	})
 	if errors.Is(err, errRoleSetNothingToAdd) {
 		return nil

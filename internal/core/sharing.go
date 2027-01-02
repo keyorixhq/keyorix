@@ -103,7 +103,7 @@ func (c *KeyorixCore) ShareSecret(ctx context.Context, req *ShareSecretRequest) 
 	// SHARE-CAS-1: no row lock needed for the upsert of an existing share: it is
 	// never classified, so it always fails closed whatever the row held.
 	var createdShare *models.ShareRecord
-	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	if err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		var err error
 		if createdShare, err = tx.CreateShareRecord(ctx, shareRecord); err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
@@ -125,7 +125,7 @@ func (c *KeyorixCore) ShareSecret(ctx context.Context, req *ShareSecretRequest) 
 			ShareID:     createdShare.ID,
 		})
 		return nil
-	}); err != nil {
+	})); err != nil {
 		// The membership check above counts a surviving grant of a soft-deleted user; the
 		// write then finds no user row. The caller is told what an unknown recipient is
 		// told: not a member (#4641).
@@ -294,7 +294,7 @@ func (c *KeyorixCore) UpdateSharePermission(ctx context.Context, req *UpdateShar
 		if err := c.commitSplitRemainder(ctx, "share narrowing", "share widening", true, widen); err != nil {
 			return nil, err
 		}
-	} else if err := c.withAuditedMutation(ctx, widen); err != nil {
+	} else if err := txConflictFault(c.withAuditedMutation(ctx, widen)); err != nil {
 		return nil, err
 	}
 

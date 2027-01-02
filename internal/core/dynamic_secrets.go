@@ -663,7 +663,7 @@ func (c *KeyorixCore) IssueLease(ctx context.Context, configID uint, ttlSeconds 
 	// check at the top refuses the lease, and the credential minted for it is
 	// revoked below like any lease that does not persist.
 	var lease *models.DynamicSecretLease
-	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+	err = txConflictFault(c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
 		if aerr := requireActorActiveInTx(ctx, tx, userID); aerr != nil {
 			return aerr
 		}
@@ -684,7 +684,7 @@ func (c *KeyorixCore) IssueLease(ctx context.Context, configID uint, ttlSeconds 
 			IssuedByMachineIdentityID: issuedByMachine,
 		})
 		return cerr
-	})
+	}))
 	if err != nil {
 		if errors.Is(err, ErrPermissionDenied) {
 			c.cleanupOrphanedRole(ctx, cfg, engine, adminDSN, roleName, userID)

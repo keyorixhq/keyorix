@@ -611,7 +611,7 @@ func (c *KeyorixCore) RestoreProject(ctx context.Context, actorID, id uint) erro
 	// AUDIT-TX-3: restoring reinstates every role bound to the project, so it is
 	// grant-shaped: the cascade events and the project.restored row are written in
 	// this same transaction (fail closed); the restore never commits unrecorded.
-	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// ADR-139: the restore is grant-shaped; the actor's liveness again, on its
 		// locked row (actorActiveFence).
 		if err := requireActorActiveInTx(ctx, tx, actorID); err != nil {
@@ -632,7 +632,7 @@ func (c *KeyorixCore) RestoreProject(ctx context.Context, actorID, id uint) erro
 		c.writeAuditEventFullOn(ctx, tgt, "project.restored", actorPtr(actorID), nil, &pid, "",
 			fmt.Sprintf("%s restored (cascade resurrected %d environment(s) and %d secret(s))", c.auditRef(ctx, tx, auditKindProject, id), envCount, secretCount))
 		return nil
-	})
+	}))
 	if err != nil {
 		return err
 	}
@@ -817,7 +817,7 @@ func (c *KeyorixCore) RestoreEnvironment(ctx context.Context, actorID, projectID
 	}
 	// AUDIT-TX-3: restoring reinstates a scope under the project, so it is
 	// grant-shaped: the environment.restored row commits with it or not at all.
-	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
 		if err := requireActorActiveInTx(ctx, tx, actorID); err != nil {
 			return err
@@ -828,7 +828,7 @@ func (c *KeyorixCore) RestoreEnvironment(ctx context.Context, actorID, projectID
 		pid := projectID
 		c.writeAuditEventFullOn(ctx, tgt, "environment.restored", actorPtr(actorID), nil, &pid, "", fmt.Sprintf("environment %d restored in project %d", id, projectID))
 		return nil
-	})
+	}))
 }
 
 // CreateProject creates a new project and seeds it with default environments.

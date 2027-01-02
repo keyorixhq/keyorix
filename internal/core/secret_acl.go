@@ -127,7 +127,7 @@ func (c *KeyorixCore) GrantSecretACL(ctx context.Context, actorID, secretID, use
 	// AUDIT-TX-2: the grant and its secret.acl_granted row commit in ONE
 	// transaction.
 	projectID := secret.ProjectID
-	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := tx.CreateOrUpdateSecretACL(ctx, acl); err != nil {
 			if errors.Is(err, storage.ErrSecretACLGranteeNotMember) {
 				// #4533: the grantee was removed from the project between the
@@ -144,7 +144,7 @@ func (c *KeyorixCore) GrantSecretACL(ctx context.Context, actorID, secretID, use
 		c.writeAuditEventFullOn(ctx, tgt, EventSecretACLGranted, actorPtr(actorID), &secretID, &projectID, "",
 			fmt.Sprintf("granted %s ACL %v on %s", c.auditRef(ctx, tx, auditKindUser, userID), perms, c.auditRef(ctx, tx, auditKindSecret, secretID)))
 		return nil
-	})
+	}))
 }
 
 // RevokeSecretACL removes the ACL row with the given aclID, verifying it belongs

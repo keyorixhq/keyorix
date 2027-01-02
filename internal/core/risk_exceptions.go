@@ -435,7 +435,7 @@ func (c *KeyorixCore) ApproveRiskException(ctx context.Context, actorID uint, ac
 	e.ApprovedAt = &now
 	// AUDIT-TX-3: an approval suppresses a violation from the posture, so it is
 	// grant-shaped: the approval and its audit row commit together (fail closed).
-	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
 		if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorIsMachine)); err != nil {
 			return err
@@ -455,7 +455,7 @@ func (c *KeyorixCore) ApproveRiskException(ctx context.Context, actorID uint, ac
 		c.writeAuditEventFullOn(ctx, tgt, EventRiskExceptionApproved, actorPtr(actorID), nil, nil, "",
 			fmt.Sprintf("risk exception %d approved by %d (created by %d): %q", id, actorID, e.CreatedBy, e.Title))
 		return nil
-	})
+	}))
 }
 
 // CountActiveRiskExceptions returns how many exceptions are currently active and how

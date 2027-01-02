@@ -142,7 +142,7 @@ func (c *KeyorixCore) AssignPermissionToRole(ctx context.Context, actorID, roleI
 	}
 	builtinTarget := IsBuiltinRole(role.Name)
 	// AUDIT-TX-2: the grant and its permission.assigned row commit together.
-	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	if err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// #5811: an admin-tier permission never reaches a role an agent holds.
 		// The role row lock serializes this with an agent grant of the role.
 		if _, err := tx.LockRoleForUpdate(ctx, roleID); err != nil {
@@ -167,7 +167,7 @@ func (c *KeyorixCore) AssignPermissionToRole(ctx context.Context, actorID, roleI
 		}
 		c.logPermissionAssignedOn(ctx, tgt, actorID, roleID, permissionID, builtinTarget)
 		return nil
-	}); err != nil {
+	})); err != nil {
 		return err
 	}
 	if builtinTarget {
@@ -744,7 +744,7 @@ func (c *KeyorixCore) grantUserRoleAudited(ctx context.Context, fence txFence, a
 	if err := c.requireScopeValidForRole(ctx, roleID, scope); err != nil {
 		return err
 	}
-	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := fence(ctx, tx); err != nil {
 			return err
 		}
@@ -763,7 +763,7 @@ func (c *KeyorixCore) grantUserRoleAudited(ctx context.Context, fence txFence, a
 			c.LogRoleAssignedOn(ctx, tgt, actorID, userID, roleID, scope)
 		}
 		return nil
-	})
+	}))
 }
 
 // grantGroupRoleAudited is grantUserRoleAudited for a group grant
@@ -786,7 +786,7 @@ func (c *KeyorixCore) grantGroupRoleAudited(ctx context.Context, fence txFence, 
 	if err := c.requireScopeValidForRole(ctx, roleID, scope); err != nil {
 		return err
 	}
-	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		if err := fence(ctx, tx); err != nil {
 			return err
 		}
@@ -804,7 +804,7 @@ func (c *KeyorixCore) grantGroupRoleAudited(ctx context.Context, fence txFence, 
 		}
 		c.LogGroupRoleAssignedOn(ctx, tgt, actorID, groupID, roleID, scope)
 		return nil
-	})
+	}))
 }
 
 // requireGroupLiveOn refuses a group id with no live row (missing or soft-deleted)

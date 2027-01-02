@@ -425,7 +425,7 @@ func (c *KeyorixCore) ApproveSecretAccessRequest(ctx context.Context, requestID,
 	req.ResolvedAt = &now
 	// AUDIT-TX-3: the approval grants read access to a restricted secret, so it and
 	// its audit row commit together (fail closed).
-	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	if err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// ADR-139: the approver's liveness again, on its locked row (actorActiveFence).
 		if err := requireActorActiveInTx(ctx, tx, approverID); err != nil {
 			return err
@@ -451,7 +451,7 @@ func (c *KeyorixCore) ApproveSecretAccessRequest(ctx context.Context, requestID,
 		c.auditProjectScopedOn(ctx, tgt, "access_request.secret_approved", approverID, req.ProjectID,
 			fmt.Sprintf("approved access request %d for user %d to read secret %d (%s)", req.ID, req.UserID, *req.SecretID, secret.Name))
 		return nil
-	}); err != nil {
+	})); err != nil {
 		return nil, err
 	}
 	c.runPostCommitNotification(ctx, "access_request.secret_approved", approverID, req, func() error {

@@ -361,7 +361,7 @@ func (c *KeyorixCore) createUser(ctx context.Context, req *CreateUserRequest, au
 		}
 		return nil
 	}
-	if err = c.mutationTx(ctx, auditActor != nil, createTx); err != nil {
+	if err = txConflictFault(c.mutationTx(ctx, auditActor != nil, createTx)); err != nil {
 		// #117: the pre-check above (GetUserByEmail) is a check-then-act read that races
 		// with a concurrent create for the identical email — both can pass it before
 		// either commits. The DB-level partial unique index (uniq_users_email_active)
@@ -570,7 +570,7 @@ func (c *KeyorixCore) CreateUserWithAssignments(ctx context.Context, req *Create
 	// ONE transaction (CreateUserWithRoleGrants nests as a savepoint).
 	var created *models.User
 	wantActive := user.IsActive // before the create: GORM back-fills the column default
-	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	if err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
 		if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorIsMachine)); err != nil {
 			return err
@@ -591,7 +591,7 @@ func (c *KeyorixCore) CreateUserWithAssignments(ctx context.Context, req *Create
 		}
 		c.logUserCreatedOn(ctx, tgt, actorID, created.ID, created.Username)
 		return nil
-	}); err != nil {
+	})); err != nil {
 		// #3225: a commit whose acknowledgement was lost committed the user, its
 		// grants and user.created together; read it back (see CreateUser).
 		if landed, answer := c.userCreateLanded(ctx, "users.CreateUserWithAssignments", created, err); !landed {
@@ -1445,7 +1445,7 @@ func (c *KeyorixCore) RestoreUser(ctx context.Context, actorID, id uint) error {
 	// user stays deleted.
 	var user *models.User
 	var swept reactivationSweep
-	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// ADR-139: an actor restoring another account must still be active, on its
 		// locked row (actorActiveFence). The target's row is not locked first: the
 		// actor's lock never waits on it, and the restore's own UPDATE follows.
@@ -1493,7 +1493,7 @@ func (c *KeyorixCore) RestoreUser(ctx context.Context, actorID, id uint) error {
 		c.writeAuditEventFullOn(ctx, tgt, EventUserRestored, actorPtr(actorID), nil, nil, "",
 			fmt.Sprintf("restored user %d (%s); password reset required", id, user.Username))
 		return nil
-	})
+	}))
 	if err != nil {
 		if storage.IsUserNotFound(err) {
 			// Same text as before, but the sentinel stays in the chain: the handler

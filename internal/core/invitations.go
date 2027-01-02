@@ -1398,7 +1398,7 @@ func (c *KeyorixCore) finalizeAccessRequestApproval(ctx context.Context, req *mo
 		}
 		// AUDIT-TX-2: the grant's role.assigned row and the access_request.approved
 		// row are the last statements of the same transaction.
-		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			if err := sodUserGrantFence(req.UserID, []uint{roleModel.ID}, Scope{})(ctx, tx); err != nil {
 				return err
 			}
@@ -1448,7 +1448,7 @@ func (c *KeyorixCore) finalizeAccessRequestApproval(ctx context.Context, req *mo
 			c.auditProjectScopedOn(ctx, tgt, "access_request.approved", approverID, req.ProjectID,
 				fmt.Sprintf("approved access request %d for user %d as %s (%d approval(s))", req.ID, req.UserID, grantDesc, received))
 			return nil
-		})
+		}))
 	})
 	if err != nil {
 		if raceLost {

@@ -116,7 +116,7 @@ func (c *KeyorixCore) CreateOIDCBinding(ctx context.Context, projectID, machineI
 	// transaction (fail closed): a binding hands a workload the machine's
 	// authority, so an audit log that refuses the row binds nothing.
 	var b *models.MachineIdentityOIDCBinding
-	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+	if err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
 		if aerr := requireActorActiveInTx(ctx, tx, actorID); aerr != nil {
 			return aerr
@@ -139,7 +139,7 @@ func (c *KeyorixCore) CreateOIDCBinding(ctx context.Context, projectID, machineI
 		}
 		c.logMachineEventOn(ctx, tgt, "machine_identity.oidc_bound", m, actorID)
 		return nil
-	}); err != nil {
+	})); err != nil {
 		return nil, err
 	}
 	return b, nil

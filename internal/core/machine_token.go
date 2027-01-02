@@ -282,7 +282,7 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 	// creates the credential, so a credential never commits unaudited.
 	if params.ReplaceCredentialID == 0 {
 		var created *models.MachineIdentityCredential
-		if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			var cerr error
 			if created, cerr = tx.CreateMachineIdentityCredential(ctx, cred); cerr != nil {
 				return fmt.Errorf("failed to store machine token: %w", cerr)
@@ -299,7 +299,7 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 			}
 			c.logMachineTokenEventOn(ctx, tgt, "machine_identity.token_issued", m, actorID, created.ExpiresAt)
 			return nil
-		}); err != nil {
+		})); err != nil {
 			return nil, err
 		}
 		return &IssueMachineTokenResult{Credential: created, PlainToken: raw}, nil
@@ -872,7 +872,7 @@ func (c *KeyorixCore) AssignMachineRole(ctx context.Context, machineID, roleID u
 			return err
 		}
 		// AUDIT-TX-2: the grant and its role_granted row commit together.
-		return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		return txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			// NAMEDLOCK-OVERLAP-2 (txFence): the machine's row, then the same check
 			// through tx.
 			if _, err := tx.LockMachineIdentityForUpdate(ctx, machineID); err != nil {
@@ -895,7 +895,7 @@ func (c *KeyorixCore) AssignMachineRole(ctx context.Context, machineID, roleID u
 			}
 			c.logMachineEventOn(ctx, tgt, "machine_identity.role_granted", m, actorID)
 			return nil
-		})
+		}))
 	})
 }
 

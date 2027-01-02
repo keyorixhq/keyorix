@@ -87,6 +87,7 @@ setup_consume.go
 setup_delivery.go
 setup_token.go
 storage_read_class.go
+tx_conflict.go
 typed_policy_reads.go
 user_baseline_role_reconcile.go
 users.go

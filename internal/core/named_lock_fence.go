@@ -61,14 +61,15 @@ func chainTxFences(fences ...txFence) txFence {
 // lockNamedKeysInTxOn takes every key with tx.LockNamedKeyInTx, in the order
 // given, and refuses (taking nothing more) an order storage.NamedLockOrder does
 // not allow: two transactions taking the same keys in opposite orders would
-// wait on each other for good.
+// wait on each other for good. A transaction conflict on a key (40P01, 40001)
+// is answered retryable (txConflictFault).
 func lockNamedKeysInTxOn(ctx context.Context, tx storage.Storage, keys ...string) error {
 	for i, key := range keys {
 		if err := storage.CheckNamedLockOrder(keys[:i], key); err != nil {
 			return err
 		}
 		if err := tx.LockNamedKeyInTx(ctx, key); err != nil {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+			return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), txConflictFault(err))
 		}
 	}
 	return nil
@@ -91,13 +92,14 @@ func projectAdminGuardKeys(projectIDs ...uint) []string {
 // ID order: the row every separation-of-duties fence for that user takes, so
 // two grants that change the same user's permissions serialize. A user with no
 // live row (deleted, soft-deleted) has nothing to lock and is skipped; the
-// caller's re-check still runs.
+// caller's re-check still runs. A transaction conflict on a row (40P01, 40001)
+// is answered retryable (txConflictFault).
 func lockUserRowsOn(ctx context.Context, tx storage.Storage, ids ...uint) error {
 	sorted := slices.Clone(ids)
 	slices.Sort(sorted)
 	for _, id := range slices.Compact(sorted) {
 		if _, err := tx.LockUserForUpdate(ctx, id); err != nil && !storage.IsUserNotFound(err) {
-			return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), err)
+			return fmt.Errorf("%s: %w", i18n.T("ErrorRetrievalFailed", nil), txConflictFault(err))
 		}
 	}
 	return nil

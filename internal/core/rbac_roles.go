@@ -367,7 +367,7 @@ func (c *KeyorixCore) UpdateRole(ctx context.Context, actorID uint, role *models
 		// A retry of the same request removes nothing more, so only this part runs.
 		err = c.commitSplitRemainder(ctx, "permission removal", "permission addition/description change", true, widen)
 	} else {
-		err = c.withAuditedMutation(ctx, widen)
+		err = txConflictFault(c.withAuditedMutation(ctx, widen))
 	}
 	if errors.Is(err, ErrAgentRoleWideningDenied) {
 		return nil, nil, err // a policy refusal, not a storage failure (#5811)

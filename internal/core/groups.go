@@ -263,7 +263,7 @@ func (c *KeyorixCore) RestoreGroup(ctx context.Context, actorID, id uint) (*mode
 		//
 		// AUDIT-TX-3: restoring reinstates the group's roles, so it is grant-shaped:
 		// the group.restored row is written in this same transaction (fail closed).
-		if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		if err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			// NAMEDLOCK-OVERLAP-2 (txFence): the group's key with LockNamedKeyInTx
 			// (a group grant's transaction takes it too, sodGroupKeyFence), then the
 			// same ceiling check on the group's roles as tx reads them.
@@ -296,7 +296,7 @@ func (c *KeyorixCore) RestoreGroup(ctx context.Context, actorID, id uint) (*mode
 			c.writeAuditEventFullOn(ctx, tgt, EventGroupRestored, actorPtr(actorID), nil, nil, "",
 				c.auditRef(ctx, tx, auditKindGroup, id)+" restored")
 			return nil
-		}); err != nil {
+		})); err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
 		return nil
@@ -450,7 +450,7 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 		}
 		// AUDIT-TX-2: a membership confers every role the group holds, so it
 		// commits with its group.member_added row or not at all.
-		err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		err := txConflictFault(c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
 			// NAMEDLOCK-OVERLAP-2 (txFence): the user's row, then the same
 			// separation-of-duties check validateGroupJoinRoles ran, through tx.
 			// NAMEDLOCK-FENCE-1: the group's key first. A grant to the group
@@ -484,7 +484,7 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 			}
 			c.logGroupMemberAddedOn(ctx, tgt, actorID, userID, groupID)
 			return nil
-		})
+		}))
 		if errors.Is(err, errGroupMembershipHeld) {
 			return nil // already a member at this scope: nothing changed, nothing to record
 		}
