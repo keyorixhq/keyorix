@@ -1,0 +1,2 @@
+### Documentation
+- **Stale and duplicate docs removed (SUBTRACT-202701).** The root `TESTING_GUIDE.md` is deleted: its one live section (fresh-install / real-backend E2E smoke) moved to `docs/TESTING_GUIDE.md`, where the Makefile, `ci.yml` and the e2e harness already pointed; the rest named test files that no longer exist. `docs/CONFIGURATION.md` no longer describes `minimum_cli_version`, which 0.98.0 removed (a config that sets it is refused; see UPGRADING).
