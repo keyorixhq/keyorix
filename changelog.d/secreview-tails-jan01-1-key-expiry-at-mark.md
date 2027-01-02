@@ -1,0 +1,2 @@
+### Security
+- **A licence's signing key is judged at the same time as the licence.** The server and the CLI judge a licence at the latest of the host clock, the recorded clock mark less a day and the time floor; the key that signed it was judged at the host clock and the floor only. A clock set back behind the mark no longer revives a licence whose signing key had run out by the time the licence is judged at. A refusal names that time. A key in date at that time keeps granting.

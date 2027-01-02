@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // AlgEd25519 is the only signature algorithm this binary implements. A signature set names
@@ -105,6 +106,15 @@ func ParseSignatureSet(b []byte) (*SignatureSet, error) {
 //   - At least one signature must verify; otherwise the first refusal is returned
 //     (ErrNoKeys, ErrUnknownKey or ErrKeyExpired).
 func (r *KeyRegistry) VerifySet(purpose Purpose, message []byte, set *SignatureSet) (string, error) {
+	return r.VerifySetAt(purpose, message, set, time.Time{})
+}
+
+// VerifySetAt is VerifySet with every key's validity end judged no earlier than at, on top of
+// the registry's clock and time floor (zero at: VerifySet). A caller that judges what the
+// signature vouches for at a later time than the host clock (the licence gate, at its clock
+// mark or time floor) passes that time, so a key is never trusted at an earlier time than the
+// licence it signed is judged at (SECREVIEW-TAILS-JAN01-1). It can only bring an expiry closer.
+func (r *KeyRegistry) VerifySetAt(purpose Purpose, message []byte, set *SignatureSet, at time.Time) (string, error) {
 	if set == nil || len(set.Signatures) == 0 {
 		return "", fmt.Errorf("%w: no signatures", ErrBadSignatureSet)
 	}
@@ -121,7 +131,7 @@ func (r *KeyRegistry) VerifySet(purpose Purpose, message []byte, set *SignatureS
 		if err != nil {
 			return "", fmt.Errorf("%w: signature %d: sig: %w", ErrBadSignatureSet, i+1, err)
 		}
-		err = r.verifyAlg(purpose, s.KeyID, s.Alg, message, sig)
+		err = r.verifyAlg(purpose, s.KeyID, s.Alg, message, sig, at)
 		switch {
 		case err == nil:
 			if verified == "" {
