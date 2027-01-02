@@ -1476,8 +1476,11 @@ func (c *KeyorixCore) RequestPasswordReset(ctx context.Context, email string) er
 	if err != nil {
 		return nil // Don't reveal whether the email exists.
 	}
-	// Never send a reset to a login-blocked (e.g. suspended) account.
-	if AccountLoginBlocked(user.ID, user.AccountState) {
+	// Never send a reset to an account that cannot log in: login-blocked (e.g.
+	// suspended) or deactivated (IsActive=false, which VerifyPasswordCredentials
+	// refuses regardless of account_state). Such an account gets exactly what an
+	// unknown address gets (ACCOUNT-ORACLE-SWEEP-1).
+	if !user.IsActive || AccountLoginBlocked(user.ID, user.AccountState) {
 		return nil
 	}
 	// Refuse for externally-managed identities (SSO/SCIM): issuing a local password

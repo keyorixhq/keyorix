@@ -1,0 +1,2 @@
+### Security
+- **A deactivated account no longer receives a self-service password-reset link.** `POST /auth/password-reset` already refused suspended and deprovisioned accounts silently, but an account with `is_active` false in a non-blocked state (an admin deactivation, or a SCIM deactivation of an account awaiting a forced reset) was still sent a link. It now gets what an unknown address gets: the same answer and no email.

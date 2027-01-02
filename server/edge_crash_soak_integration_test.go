@@ -84,12 +84,24 @@ type soakServer struct {
 
 	cmd    *exec.Cmd
 	exited chan struct{}
+
+	// The state restartOnBindFailure needs: what the last incarnation was
+	// started with, where its output begins in the shared log, and how many
+	// bind failures the current start-up has already been through.
+	extraEnv    []string
+	logFrom     int64
+	bindRetries int
 }
 
 func (s *soakServer) baseURL() string { return "http://127.0.0.1:" + s.port }
 
 func (s *soakServer) start(extraEnv ...string) {
 	s.t.Helper()
+	s.extraEnv = extraEnv
+	s.logFrom = 0
+	if st, err := os.Stat(s.logPath); err == nil {
+		s.logFrom = st.Size()
+	}
 	logFile, err := os.OpenFile(s.logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // test-generated path under t.TempDir()
 	if err != nil {
 		s.t.Fatalf("open server log: %v", err)
@@ -127,6 +139,46 @@ func (s *soakServer) kill9() {
 	s.cmd = nil
 }
 
+// bindFailed reports whether the incarnation started last logged a bind
+// failure: the port the config holds was taken before it could bind.
+func (s *soakServer) bindFailed() bool {
+	b, _ := os.ReadFile(s.logPath) //nolint:gosec // test-generated path
+	return int64(len(b)) > s.logFrom && logShowsBindFailure(string(b[s.logFrom:]))
+}
+
+// restartOnBindFailure is the retry of child_port_retry_test.go for a server
+// that is restarted in place: when the incarnation started last failed to bind
+// its port, it is stopped, the config moves to a fresh free port, and the same
+// start is made again. It reports whether it restarted; false means the
+// incarnation did not fail on the bind and the caller reports it as it always
+// did. The third failure in one start-up fails the test with the log.
+func (s *soakServer) restartOnBindFailure() bool {
+	s.t.Helper()
+	if !s.bindFailed() {
+		return false
+	}
+	if s.bindRetries >= childBindAttempts-1 {
+		s.t.Fatalf("the server could not bind its HTTP port in %d attempts (last port %s). Log tail:\n%s", childBindAttempts, s.port, s.logTail())
+	}
+	s.bindRetries++
+	// A server that failed its bind is on its way out; make sure it is gone
+	// before the next one contends for the same locks.
+	if s.cmd != nil {
+		_ = s.cmd.Process.Kill()
+		select {
+		case <-s.exited:
+		case <-time.After(10 * time.Second):
+			s.t.Fatalf("the server that failed its bind did not exit")
+		}
+		s.cmd = nil
+	}
+	old := configHTTPPort(s.t, s.dir)
+	s.port = repinHTTPPort(s.t, s.dir, old)
+	s.t.Logf("start-up attempt %d of %d: HTTP port %s was taken before the server bound it; restarting on %s", s.bindRetries, childBindAttempts, old, s.port)
+	s.start(s.extraEnv...)
+	return true
+}
+
 func (s *soakServer) logTail() string {
 	b, _ := os.ReadFile(s.logPath) //nolint:gosec // test-generated path
 	if len(b) > 6000 {
@@ -142,6 +194,9 @@ func (s *soakServer) waitHealthy() time.Duration {
 	begin := time.Now()
 	client := &http.Client{Timeout: 2 * time.Second}
 	for time.Since(begin) < soakHealthTimeout {
+		if s.restartOnBindFailure() {
+			continue
+		}
 		select {
 		case <-s.exited:
 			s.t.Fatalf("server exited during an unattended restart (needed a manual step). Log tail:\n%s", s.logTail())
@@ -150,6 +205,7 @@ func (s *soakServer) waitHealthy() time.Duration {
 		if resp, err := client.Get(s.baseURL() + "/health"); err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
+				s.bindRetries = 0
 				return time.Since(begin)
 			}
 		}

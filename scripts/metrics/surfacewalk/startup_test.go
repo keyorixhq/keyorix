@@ -24,7 +24,12 @@ func TestMain(m *testing.M) {
 		time.Sleep(delay)
 		mux := http.NewServeMux()
 		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
-		_ = http.ListenAndServe(addr, mux) //nolint:gosec // test fake on loopback
+		// A bind failure is reported in the log (and the exit code) so the test can
+		// tell "another process took the port freeAddr picked" from a real failure.
+		if err := http.ListenAndServe(addr, mux); err != nil { //nolint:gosec // test fake on loopback
+			fmt.Fprintln(os.Stderr, "fake server: failed to bind:", err)
+			os.Exit(4)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -57,8 +62,25 @@ func fakeParams(t *testing.T, addr, delay, mode string) startupParams {
 	}
 }
 
+// measureOnFreeAddr runs measureStartup against the fake server on an address
+// freeAddr picked. freeAddr closes its listener before the child binds, so
+// another process can take the address in between (the gap of
+// server/child_port_retry_test.go): a child that reports a bind failure is
+// started again on a fresh address, at most 3 times in all. Any other failure is
+// returned as it is.
+func measureOnFreeAddr(t *testing.T, delay, mode string) (startupResult, error) {
+	t.Helper()
+	for attempt := 1; ; attempt++ {
+		res, err := measureStartup(fakeParams(t, freeAddr(t), delay, mode))
+		if err == nil || attempt == 3 || !strings.Contains(err.Error(), "failed to bind") {
+			return res, err
+		}
+		t.Logf("attempt %d: the address was taken before the fake server bound it; retrying on a fresh one", attempt)
+	}
+}
+
 func TestMeasureStartup_TimesFirst200AndReportsPeakRSS(t *testing.T) {
-	res, err := measureStartup(fakeParams(t, freeAddr(t), "300ms", ""))
+	res, err := measureOnFreeAddr(t, "300ms", "")
 	if err != nil {
 		t.Fatal(err)
 	}

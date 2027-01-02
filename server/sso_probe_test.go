@@ -1,9 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -36,10 +36,16 @@ func idpServer(t *testing.T, tls bool, jwksStatus int) *httptest.Server {
 		}
 		_, _ = w.Write([]byte(`{"keys":[{"kty":"oct","kid":"k1"}]}`))
 	})
+	srv = httptest.NewUnstartedServer(mux)
+	// With ErrorLog nil, net/http writes a refused TLS handshake ("http: TLS
+	// handshake error ... bad certificate") to the process-wide logger from the
+	// connection's own goroutine, after the client has already returned. A test
+	// that captures that logger would read it while this goroutine writes it.
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	if tls {
-		srv = httptest.NewTLSServer(mux)
+		srv.StartTLS()
 	} else {
-		srv = httptest.NewServer(mux)
+		srv.Start()
 	}
 	t.Cleanup(srv.Close)
 	return srv
@@ -89,9 +95,9 @@ func TestProbeSSOProviders_UnreachableAndMisconfiguredAreNamed(t *testing.T) {
 // /auth/sso/providers is empty.
 func TestWireHumanSSO_FailedDiscoveryIsLoggedWithProviderAndReason(t *testing.T) {
 	srv := idpServer(t, true, http.StatusOK)
-	var buf bytes.Buffer
+	buf := &syncLogBuffer{}
 	prev := log.Writer()
-	log.SetOutput(&buf)
+	log.SetOutput(buf)
 	t.Cleanup(func() { log.SetOutput(prev) })
 
 	providers, _, n := buildSSOProviders(ssoWith("corp", srv.URL))
@@ -106,9 +112,9 @@ func TestWireHumanSSO_FailedDiscoveryIsLoggedWithProviderAndReason(t *testing.T)
 }
 
 func TestLogUnusableSSOProviders_QuietWhenAllUsable(t *testing.T) {
-	var buf bytes.Buffer
+	buf := &syncLogBuffer{}
 	prev := log.Writer()
-	log.SetOutput(&buf)
+	log.SetOutput(buf)
 	t.Cleanup(func() { log.SetOutput(prev) })
 	logUnusableSSOProviders(2, 2)
 	assert.Empty(t, buf.String())

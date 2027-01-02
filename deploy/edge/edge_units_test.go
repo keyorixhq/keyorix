@@ -229,7 +229,12 @@ func TestSystemdUnit_ExecStartBootsAndRestarts(t *testing.T) {
 		go func() { _ = cmd.Wait(); _ = logf.Close(); close(done) }()
 		return cmd, done
 	}
-	waitHealthy := func(done chan struct{}) {
+	// waitHealthy reports true once the server answers /health. It reports false
+	// when the unit exited on a bind failure (log output from logFrom on): the
+	// port freePort picked was taken before the server bound it, and the caller
+	// moves the config to a fresh port and starts again. Any other exit, or no
+	// answer in time, fails the test.
+	waitHealthy := func(done chan struct{}, logFrom int64) bool {
 		t.Helper()
 		deadline := time.Now().Add(45 * time.Second)
 		client := &http.Client{Timeout: 2 * time.Second}
@@ -237,23 +242,63 @@ func TestSystemdUnit_ExecStartBootsAndRestarts(t *testing.T) {
 			select {
 			case <-done:
 				log, _ := os.ReadFile(filepath.Join(dir, "unit.log")) //nolint:gosec // test path
+				if int64(len(log)) >= logFrom {
+					log = log[logFrom:]
+				}
+				if strings.Contains(string(log), "failed to bind") || strings.Contains(string(log), "address already in use") {
+					return false
+				}
 				t.Fatalf("the unit's ExecStart exited before becoming healthy:\n%s", log)
 			default:
 			}
 			if resp, err := client.Get("http://127.0.0.1:" + port + "/health"); err == nil {
 				_ = resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
-					return
+					return true
 				}
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
 		t.Fatal("server never became healthy under the unit's ExecStart")
+		return false
+	}
+	// bootUnit starts the unit until it is healthy. freePort closes its listener
+	// before the server binds, so another process can take the port in between
+	// (the same gap as server/child_port_retry_test.go): a bind failure moves the
+	// config to a fresh port, at most 3 starts in all.
+	bootUnit := func() (*exec.Cmd, chan struct{}) {
+		t.Helper()
+		for attempt := 1; ; attempt++ {
+			var from int64
+			if st, err := os.Stat(filepath.Join(dir, "unit.log")); err == nil {
+				from = st.Size()
+			}
+			cmd, done := runUnit()
+			if waitHealthy(done, from) {
+				return cmd, done
+			}
+			if attempt == 3 {
+				log, _ := os.ReadFile(filepath.Join(dir, "unit.log")) //nolint:gosec // test path
+				t.Fatalf("the unit could not bind its HTTP port in 3 attempts (last port %s):\n%s", port, log)
+			}
+			fresh := freePort(t)
+			cur, err := os.ReadFile(cfg) //nolint:gosec // test path
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(cur), `port: "`+port+`"`) {
+				t.Fatalf("the config lost the port line %q this test rewrites", port)
+			}
+			if err := os.WriteFile(cfg, []byte(strings.Replace(string(cur), `port: "`+port+`"`, `port: "`+fresh+`"`, 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("start %d: HTTP port %s was taken before the server bound it; retrying on %s", attempt, port, fresh)
+			port = fresh
+		}
 	}
 
 	for boot := 1; boot <= 2; boot++ { // boot 2 is Restart=always after a kill -9
-		cmd, done := runUnit()
-		waitHealthy(done)
+		cmd, done := bootUnit()
 		_ = cmd.Process.Signal(syscall.SIGKILL)
 		select {
 		case <-done:

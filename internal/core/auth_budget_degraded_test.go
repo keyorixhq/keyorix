@@ -87,7 +87,7 @@ func TestPasswordReset_DuringFallbackCapsResetsPerAccount(t *testing.T) {
 	d := &countingDeliverer{each: make(chan struct{}, 16)}
 	c.SetCredentialDelivery(d, testBaseURL)
 	anyAudit(ms)
-	user := &models.User{ID: 9, Email: "victim@acme.io", DisplayName: "V", AccountState: AccountActive}
+	user := &models.User{ID: 9, Email: "victim@acme.io", DisplayName: "V", IsActive: true, AccountState: AccountActive}
 	ms.On("GetUserByEmail", mock.Anything, user.Email).Return(user, nil)
 	ms.On("CountSetupTokensSince", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(int64(0), nil)
 	ms.On("SupersedeActiveSetupTokens", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)

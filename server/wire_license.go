@@ -11,6 +11,7 @@ import (
 	"github.com/keyorixhq/keyorix/internal/license"
 	"github.com/keyorixhq/keyorix/internal/secretenv"
 	"github.com/keyorixhq/keyorix/internal/version"
+	"github.com/keyorixhq/keyorix/pkg/bundleverify"
 	"github.com/keyorixhq/keyorix/pkg/licenseverify"
 	"github.com/keyorixhq/keyorix/pkg/trust"
 )
@@ -88,17 +89,32 @@ func wireLicenseGate(cw *coreWiring) error {
 	return nil
 }
 
+// licenseBundleFloorSource names the floor in the licence WARNING when license.bundle_dest set it.
+const licenseBundleFloorSource = "the release date of the last verified bundle import in license.bundle_dest"
+
 // buildLicenseGate is the gate wireLicenseGate installs: the configured licence, deployment
-// and grace, never judged below licenseTimeFloor. The licence-signing key's validity end is
-// judged at the same floor (LICENSE-TAILS-1): reg is the registry the gate and the licence-file
-// reload verify against.
+// and grace, never judged below licenseTimeFloor, or below the signed release date of the last
+// import in license.bundle_dest when that is later (SECREVIEW-TAILS-JAN01-1). The
+// licence-signing key's validity end is judged at the same floor (LICENSE-TAILS-1): reg is the
+// registry the gate and the licence-file reload verify against.
 func buildLicenseGate(cfg *config.Config, token string, reg *trust.KeyRegistry) *license.Gate {
-	floor := licenseTimeFloor()
+	floor, source := licenseTimeFloor(), licenseTimeFloorSource
 	if reg != nil {
-		reg.RaiseTimeFloor(floor)
+		reg.RaiseTimeFloor(floor) // before the record is verified: an update key expired by the build date verifies nothing
+	}
+	if dest := strings.TrimSpace(cfg.License.BundleDest); dest != "" {
+		released, ok := bundleverify.VerifiedReleasedAt(dest, reg)
+		switch {
+		case !ok:
+			log.Printf("WARNING: license.bundle_dest %q holds no bundle import record that verifies; the licence is never judged below %s (%s)",
+				dest, floor.Format(time.RFC3339), source)
+		case released.After(floor):
+			floor, source = released.UTC(), licenseBundleFloorSource
+			reg.RaiseTimeFloor(floor)
+		}
 	}
 	gate := license.NewGate(token, reg, cfg.License.DeploymentID, cfg.LicenseGrace())
-	gate.SetTimeFloor(floor, licenseTimeFloorSource)
+	gate.SetTimeFloor(floor, source)
 	return gate
 }
 

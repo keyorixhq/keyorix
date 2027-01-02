@@ -1,14 +1,14 @@
 diff --git a/internal/core/secrets_versions.go b/internal/core/secrets_versions.go
-index e42da19459..7a7641cd2d 100644
+index e2fd519dee..3d1e9a67d0 100644
 --- a/internal/core/secrets_versions.go
 +++ b/internal/core/secrets_versions.go
-@@ -125,9 +125,6 @@ func (c *KeyorixCore) storeNextSecretVersion(ctx context.Context, secret *models
- 			lastErr = c.storeSecretVersion(ctx, c.storage, secret, value, nextVersionNumber)
- 		} else {
- 			lastErr = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
--				if err := c.storeSecretVersion(ctx, tx, secret, value, nextVersionNumber); err != nil {
--					return err
--				}
- 				return inTx(tx)
- 			})
- 		}
+@@ -128,9 +128,6 @@ func (c *KeyorixCore) storeNextSecretVersion(ctx context.Context, secret *models
+ 		// transaction, so the prune and its audit row commit with it or not at all.
+ 		pruneSink := &auditForwardSink{}
+ 		lastErr = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+-			if err := c.storeSecretVersion(ctx, tx, secret, value, nextVersionNumber); err != nil {
+-				return err
+-			}
+ 			if err := c.pruneVersionsOverLimitTx(ctx, tx, secret, keep, pruneSink); err != nil {
+ 				return err
+ 			}

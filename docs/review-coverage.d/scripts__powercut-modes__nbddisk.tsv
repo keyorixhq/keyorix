@@ -1,0 +1,1 @@
+scripts/powercut-modes/nbddisk	none	-	developer tool run by hand in a throwaway privileged container (../run.sh): virtual NBD disk with a volatile write cache for the disconnect test; works only on the block device and image file named on its command line, no Keyorix data, no auth decisions, never linked into a shipped binary	pending
