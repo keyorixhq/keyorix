@@ -91,8 +91,8 @@ func footprintTargets() []string {
 }
 
 var footprintProfiles = map[string][]string{
-	"full":   nil,
-	"airgap": {"-tags", "noaws,noazure,nogcp"},
+	"full":   {"-tags", "grpcnotrace"}, // the release tags (Makefile SERVER_TAGS)
+	"airgap": {"-tags", "grpcnotrace,noaws,noazure,nogcp"},
 }
 
 func footprintPrint() bool { return os.Getenv("KEYORIX_FOOTPRINT_PRINT") == "1" }

@@ -63,6 +63,9 @@ ARG TARGETARCH
 # per ADR-109's open-questions decision. Never "lean" -- that older, narrower
 # tag is a separate, smaller exclusion (rotation/awsiam + evidencesink/
 # objectstore only) this image has never built with.
+# grpcnotrace is always added in front of BUILD_TAGS (Makefile SERVER_TAGS): gRPC
+# then leaves out golang.org/x/net/trace, which keeps the linker from dropping
+# unused methods; the image works without it but is several MB larger.
 ARG BUILD_TAGS=
 # Replace the committed placeholder dist/ with the real build before compiling, exactly
 # as populate-webui-dist does (rm -rf, then copy web/dist over it) -- server/webui/
@@ -97,7 +100,7 @@ RUN upd= && lic= && \
     "-X github.com/keyorixhq/keyorix/internal/version.BuildDate=${BUILD_DATE}" \
     "-X github.com/keyorixhq/keyorix/pkg/trust.updateKeysB64=$upd" \
     "-X github.com/keyorixhq/keyorix/pkg/trust.licenseKeysB64=$lic" && \
-    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -tags "${BUILD_TAGS}" -ldflags "$*" \
+    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -tags "grpcnotrace${BUILD_TAGS:+,${BUILD_TAGS}}" -ldflags "$*" \
     -o bin/keyorix-server ./server
 # The same out-of-band fingerprint check as `make release` (TRUST-FP-RELEASE-1), on the binary just
 # built: the key lists embedded in bin/keyorix-server are read back and compared with the reference

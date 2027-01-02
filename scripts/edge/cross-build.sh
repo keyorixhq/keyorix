@@ -8,8 +8,8 @@
 #
 # Components (each is its own build; the nested modules are built with GOWORK=off
 # from their own directory, as the release does):
-#   server           ./server                         full build
-#   server-airgap    ./server  -tags noaws,noazure,nogcp   (cloud SDKs compiled out)
+#   server           ./server  -tags grpcnotrace      full build (gRPC without x/net/trace)
+#   server-airgap    ./server  -tags grpcnotrace,noaws,noazure,nogcp   (cloud SDKs compiled out)
 #   keyorix-k8s-sync ./cmd/keyorix-k8s-sync
 #   keyorix-mcp      ./cmd/keyorix-mcp
 #   keyorix (cli)    cli/        (separate module)
@@ -46,8 +46,8 @@ out="$(cd "$out" && pwd)"
 
 # name | module dir (relative to the repo root) | package | extra go build args
 components=(
-  "server|.|./server|"
-  "server-airgap|.|./server|-tags noaws,noazure,nogcp"
+  "server|.|./server|-tags grpcnotrace"
+  "server-airgap|.|./server|-tags grpcnotrace,noaws,noazure,nogcp"
   "keyorix-k8s-sync|.|./cmd/keyorix-k8s-sync|"
   "keyorix-mcp|.|./cmd/keyorix-mcp|"
   "keyorix|cli|.|"

@@ -108,7 +108,7 @@ COMMIT=$(git -C "$W/src" rev-parse --short HEAD)
 )
 (
 	cd "$W/src"
-	go build -tags noaws,noazure,nogcp -ldflags "-X github.com/keyorixhq/keyorix/internal/version.Version=$VER -X github.com/keyorixhq/keyorix/internal/version.Commit=$COMMIT $TRUST" -o "$OUT/testbin/keyorix-server-airgap" ./server
+	go build -tags grpcnotrace,noaws,noazure,nogcp -ldflags "-X github.com/keyorixhq/keyorix/internal/version.Version=$VER -X github.com/keyorixhq/keyorix/internal/version.Commit=$COMMIT $TRUST" -o "$OUT/testbin/keyorix-server-airgap" ./server
 	go build -o "$W/tools/airgapkit" ./scripts/airgap-proof/airgapkit
 )
 

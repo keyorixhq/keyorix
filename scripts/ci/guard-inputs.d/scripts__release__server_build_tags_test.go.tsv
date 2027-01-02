@@ -1,0 +1,1 @@
+scripts/release/server_build_tags_test.go	Makefile,server/Dockerfile,scripts/edge/cross-build.sh,scripts/ci/footprint-check.sh,server/edge_footprint_test.go,scripts/airgap-proof/prepare-connected.sh,scripts/metrics/complexity.sh	every shipped or sized server build carries the grpcnotrace tag

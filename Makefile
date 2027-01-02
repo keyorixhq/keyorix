@@ -20,6 +20,14 @@ BINARY_MIGRATE=keyorix-migrate
 # internal/evidencesink/objectstore_lean.go) is untouched in Go source — only
 # the release/SBOM/publish surface changes here.
 BINARY_SERVER_AIRGAP=$(BINARY_SERVER)-airgap
+# Build tags of every shipped server binary. grpcnotrace makes gRPC leave out
+# golang.org/x/net/trace (its /debug/requests pages, which we never serve):
+# that package's html/template looks methods up by a non-constant name, and
+# while such a lookup is reachable the linker keeps every exported method of
+# every reachable type. A server build without it works but is several MB
+# larger; scripts/ci/footprint-check.sh --dead-code fails when it creeps back.
+SERVER_TAGS=grpcnotrace
+SERVER_AIRGAP_TAGS=$(SERVER_TAGS),noaws,noazure,nogcp
 BUILD_DIR=./bin
 VERSION?=dev
 GIT_COMMIT?=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
@@ -113,13 +121,13 @@ build-cli:
 	(cd cli && GOWORK=off go build $(CLI_LDFLAGS) -o $(CURDIR)/$(BUILD_DIR)/$(BINARY_CLI) .)
 
 build-server:
-	go build $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_SERVER) ./server
+	go build -tags $(SERVER_TAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_SERVER) ./server
 
 # build-server-airgap: local dev build of the AIR-GAPPED profile (ADR-109 step
 # 6, B2/S3). Not cross-compiled or stripped here — see `release`'s
 # BINARY_SERVER_AIRGAP cross-compiles for the actual shipped artifact (B3/S4).
 build-server-airgap:
-	go build -tags noaws,noazure,nogcp $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_SERVER_AIRGAP) ./server
+	go build -tags $(SERVER_AIRGAP_TAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_SERVER_AIRGAP) ./server
 
 # airgap-dependency-guard: fails the build if the air-gapped profile links a
 # forbidden cloud-SDK package (ADR-109 step 6, B2/S3). See the script's own
@@ -160,7 +168,7 @@ populate-webui-dist:
 # the working tree stays clean — the binary already has the real UI embedded
 # regardless of what's on disk after this returns.
 build-ui: populate-webui-dist
-	go build $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_SERVER) ./server
+	go build -tags $(SERVER_TAGS) $(LDFLAGS) -o $(BUILD_DIR)/$(BINARY_SERVER) ./server
 	@git checkout -- server/webui/dist/index.html 2>/dev/null || true
 	@echo "Built $(BUILD_DIR)/$(BINARY_SERVER) with the web UI embedded."
 
@@ -225,12 +233,12 @@ release: trust-keys-check trust-fingerprints-check populate-webui-dist
 	(cd cli && GOWORK=off GOOS=linux  GOARCH=arm64  CGO_ENABLED=0 go build $(CLI_RELEASE_LDFLAGS) -trimpath -o $(CURDIR)/dist/$(BINARY_CLI)_linux_arm64    .)
 	(cd cli && GOWORK=off GOOS=darwin GOARCH=amd64  CGO_ENABLED=0 go build $(CLI_RELEASE_LDFLAGS) -trimpath -o $(CURDIR)/dist/$(BINARY_CLI)_darwin_amd64   .)
 	(cd cli && GOWORK=off GOOS=darwin GOARCH=arm64  CGO_ENABLED=0 go build $(CLI_RELEASE_LDFLAGS) -trimpath -o $(CURDIR)/dist/$(BINARY_CLI)_darwin_arm64   .)
-	GOOS=linux  GOARCH=amd64  CGO_ENABLED=0 go build $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER)_linux_amd64  ./server
-	GOOS=linux  GOARCH=arm64  CGO_ENABLED=0 go build $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER)_linux_arm64  ./server
-	GOOS=darwin GOARCH=amd64  CGO_ENABLED=0 go build $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER)_darwin_amd64 ./server
-	GOOS=darwin GOARCH=arm64  CGO_ENABLED=0 go build $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER)_darwin_arm64 ./server
-	GOOS=linux  GOARCH=amd64  CGO_ENABLED=0 go build -tags noaws,noazure,nogcp $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER_AIRGAP)_linux_amd64 ./server
-	GOOS=linux  GOARCH=arm64  CGO_ENABLED=0 go build -tags noaws,noazure,nogcp $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER_AIRGAP)_linux_arm64 ./server
+	GOOS=linux  GOARCH=amd64  CGO_ENABLED=0 go build -tags $(SERVER_TAGS) $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER)_linux_amd64  ./server
+	GOOS=linux  GOARCH=arm64  CGO_ENABLED=0 go build -tags $(SERVER_TAGS) $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER)_linux_arm64  ./server
+	GOOS=darwin GOARCH=amd64  CGO_ENABLED=0 go build -tags $(SERVER_TAGS) $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER)_darwin_amd64 ./server
+	GOOS=darwin GOARCH=arm64  CGO_ENABLED=0 go build -tags $(SERVER_TAGS) $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER)_darwin_arm64 ./server
+	GOOS=linux  GOARCH=amd64  CGO_ENABLED=0 go build -tags $(SERVER_AIRGAP_TAGS) $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER_AIRGAP)_linux_amd64 ./server
+	GOOS=linux  GOARCH=arm64  CGO_ENABLED=0 go build -tags $(SERVER_AIRGAP_TAGS) $(RELEASE_LDFLAGS) -trimpath -o dist/$(BINARY_SERVER_AIRGAP)_linux_arm64 ./server
 	(cd migrate && GOWORK=off GOOS=linux  GOARCH=amd64  CGO_ENABLED=0 go build $(MIGRATE_RELEASE_LDFLAGS) -trimpath -o $(CURDIR)/dist/$(BINARY_MIGRATE)_linux_amd64  .)
 	(cd migrate && GOWORK=off GOOS=linux  GOARCH=arm64  CGO_ENABLED=0 go build $(MIGRATE_RELEASE_LDFLAGS) -trimpath -o $(CURDIR)/dist/$(BINARY_MIGRATE)_linux_arm64  .)
 	(cd migrate && GOWORK=off GOOS=darwin GOARCH=amd64  CGO_ENABLED=0 go build $(MIGRATE_RELEASE_LDFLAGS) -trimpath -o $(CURDIR)/dist/$(BINARY_MIGRATE)_darwin_amd64 .)
@@ -292,13 +300,13 @@ _sbom-generate:
 	(cd migrate && GOWORK=off GOOS=linux  GOARCH=arm64  CGO_ENABLED=0 cyclonedx-gomod app -json -main . -licenses -output $(CURDIR)/dist/$(BINARY_MIGRATE)_linux_arm64_sbom.cdx.json    .)
 	(cd migrate && GOWORK=off GOOS=darwin GOARCH=amd64  CGO_ENABLED=0 cyclonedx-gomod app -json -main . -licenses -output $(CURDIR)/dist/$(BINARY_MIGRATE)_darwin_amd64_sbom.cdx.json   .)
 	(cd migrate && GOWORK=off GOOS=darwin GOARCH=arm64  CGO_ENABLED=0 cyclonedx-gomod app -json -main . -licenses -output $(CURDIR)/dist/$(BINARY_MIGRATE)_darwin_arm64_sbom.cdx.json   .)
-	GOOS=linux  GOARCH=amd64  CGO_ENABLED=0 cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER)_linux_amd64_sbom.cdx.json  .
-	GOOS=linux  GOARCH=arm64  CGO_ENABLED=0 cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER)_linux_arm64_sbom.cdx.json  .
-	GOOS=darwin GOARCH=amd64  CGO_ENABLED=0 cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER)_darwin_amd64_sbom.cdx.json .
-	GOOS=darwin GOARCH=arm64  CGO_ENABLED=0 cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER)_darwin_arm64_sbom.cdx.json .
+	GOOS=linux  GOARCH=amd64  CGO_ENABLED=0 GOFLAGS=-tags=$(SERVER_TAGS) cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER)_linux_amd64_sbom.cdx.json  .
+	GOOS=linux  GOARCH=arm64  CGO_ENABLED=0 GOFLAGS=-tags=$(SERVER_TAGS) cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER)_linux_arm64_sbom.cdx.json  .
+	GOOS=darwin GOARCH=amd64  CGO_ENABLED=0 GOFLAGS=-tags=$(SERVER_TAGS) cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER)_darwin_amd64_sbom.cdx.json .
+	GOOS=darwin GOARCH=arm64  CGO_ENABLED=0 GOFLAGS=-tags=$(SERVER_TAGS) cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER)_darwin_arm64_sbom.cdx.json .
 	@echo "→ Generating per-binary Go CycloneDX SBOMs for the air-gapped release variant"
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOFLAGS=-tags=noaws,noazure,nogcp cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER_AIRGAP)_linux_amd64_sbom.cdx.json .
-	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-tags=noaws,noazure,nogcp cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER_AIRGAP)_linux_arm64_sbom.cdx.json .
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 GOFLAGS=-tags=$(SERVER_AIRGAP_TAGS) cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER_AIRGAP)_linux_amd64_sbom.cdx.json .
+	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFLAGS=-tags=$(SERVER_AIRGAP_TAGS) cyclonedx-gomod app -json -main server -licenses -output dist/$(BINARY_SERVER_AIRGAP)_linux_arm64_sbom.cdx.json .
 	@echo "→ Linking frontend SBOM into the six server Go SBOMs (ADR-073)"
 	node scripts/link-sbom.mjs dist/$(BINARY_SERVER)_linux_amd64_sbom.cdx.json  dist/$(BINARY_SERVER)_frontend_sbom.cdx.json
 	node scripts/link-sbom.mjs dist/$(BINARY_SERVER)_linux_arm64_sbom.cdx.json  dist/$(BINARY_SERVER)_frontend_sbom.cdx.json

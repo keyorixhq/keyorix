@@ -227,7 +227,7 @@ size_of() { wc -c < "$1" | tr -d ' '; }
 if want artefacts; then
   log "ARTEFACTS: building linux/amd64 server (release flags)"
   rflags=(-trimpath -ldflags "-s -w")
-  (cd "$WT" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build "${rflags[@]}" -o "$BIN/server_linux_amd64" ./server) || { goenv_hint; exit 1; }
+  (cd "$WT" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build "${rflags[@]}" -tags grpcnotrace -o "$BIN/server_linux_amd64" ./server) || { goenv_hint; exit 1; }
   emit artefact_server_bytes "$(size_of "$BIN/server_linux_amd64")"
   log "ARTEFACTS: building linux/amd64 CLI (release flags)"
   (cd "$WT/cli" && GOWORK=off GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build "${rflags[@]}" -o "$BIN/cli_linux_amd64" .) || { goenv_hint; exit 1; }
@@ -248,7 +248,7 @@ fi
 build_native() {
   [ -x "$BIN/server_native" ] && return 0
   log "building host-native server and CLI"
-  (cd "$WT" && go build -o "$BIN/server_native" ./server) || { goenv_hint; exit 1; }
+  (cd "$WT" && go build -tags grpcnotrace -o "$BIN/server_native" ./server) || { goenv_hint; exit 1; }
   (cd "$WT/cli" && GOWORK=off go build -o "$BIN/cli_native" .) || { goenv_hint; exit 1; }
 }
 

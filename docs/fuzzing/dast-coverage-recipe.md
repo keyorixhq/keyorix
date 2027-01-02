@@ -77,8 +77,8 @@ browser). The recipe says nothing about whether a request was hostile.
 (a coverage-only build argument keeps the default image unchanged):
 
 ```diff
--    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -tags "${BUILD_TAGS}" -ldflags "$*" \
-+    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build ${GOFLAGS_EXTRA} -tags "${BUILD_TAGS}" -ldflags "$*" \
+-    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build -tags "grpcnotrace${BUILD_TAGS:+,${BUILD_TAGS}}" -ldflags "$*" \
++    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 go build ${GOFLAGS_EXTRA} -tags "grpcnotrace${BUILD_TAGS:+,${BUILD_TAGS}}" -ldflags "$*" \
      -o bin/keyorix-server ./server
 ```
 

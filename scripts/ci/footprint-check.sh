@@ -81,7 +81,7 @@ build_binaries() { # build_binaries <platform> <outdir>: server + cli, release f
   [ "$goarch" = "arm" ] && arm=7 # linux/arm means armv7
   say "building keyorix-server and the CLI for $1 (release flags)"
   env CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOARM="$arm" \
-    go build -trimpath -ldflags "-s -w" -o "$out/keyorix-server" ./server
+    go build -trimpath -tags grpcnotrace -ldflags "-s -w" -o "$out/keyorix-server" ./server
   env CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOARM="$arm" GOWORK=off \
     go -C cli build -trimpath -ldflags "-s -w" -o "$out/keyorix" .
 }
@@ -138,7 +138,7 @@ measure_rss() {
   fi
   if [ ! -x "$work/keyorix-server" ]; then # --skip-size path: still need the host binary
     say "building keyorix-server for $platform (release flags)"
-    env CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$work/keyorix-server" ./server
+    env CGO_ENABLED=0 go build -trimpath -tags grpcnotrace -ldflags "-s -w" -o "$work/keyorix-server" ./server
   fi
   local max=0 i out rss
   for i in $(seq 1 "$runs"); do
