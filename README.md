@@ -115,8 +115,10 @@ keyorix login --server https://localhost:8080 --ca-file certs/server.crt --usern
 # Password: (typed at the no-echo prompt)
 ```
 
-(`certs/server.crt` is the self-signed certificate `keyorix-server admin init`
-generated; `login` remembers the CA file for later commands.)
+(`certs/server.crt` is the self-signed certificate `keyorix-server admin init
+--certificates self-signed` generated; for the default private-ca setup, save the
+CA with `keyorix-server admin tls status --ca-pem` and pass that file instead.
+`login` remembers the CA file for later commands.)
 
 With an authenticator app enrolled, `login` prompts for a code after the
 password (an unused recovery code works too).

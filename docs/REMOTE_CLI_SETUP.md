@@ -63,7 +63,7 @@ scripts). The server returns the full URL only in the create response; `channel 
 ## Trusting the server's certificate
 
 By default the CLI trusts only the operating system's CA store. For a server with a
-private CA or the self-signed certificate `keyorix-server admin init` generates, name the
+private CA or the self-signed certificate `keyorix-server admin init --certificates self-signed` generates, name the
 certificate with one of:
 
 ```bash

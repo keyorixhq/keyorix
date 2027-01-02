@@ -404,7 +404,7 @@ Without a phone to hand, any RFC 6238 TOTP generator fed the setup key works.
 mkdir -m 700 ~/keyorix && cd ~/keyorix && mkdir -m 700 bin
 # bin/keyorix-server and bin/keyorix: the release assets (QUICK_START.md "Get the binaries")
 ./bin/keyorix-server admin generate-secrets          # master passphrase, bootstrap token, admin password: 0600 files, never printed
-./bin/keyorix-server admin init --config ./keyorix.yaml        # secure baseline + self-signed TLS cert
+./bin/keyorix-server admin init --certificates self-signed --config ./keyorix.yaml   # secure baseline + self-signed TLS cert
 #   PostgreSQL instead: admin init --storage-type postgres, set storage.database.dsn,
 #   put the DB password in secrets/db_password and export KEYORIX_DB_PASSWORD_FILE for every command
 export KEYORIX_MASTER_PASSWORD_FILE=secrets/master_password

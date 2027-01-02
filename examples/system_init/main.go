@@ -45,8 +45,8 @@ func main() {
 		"keys/dek.key",     // Wrapped Data Encryption Key
 		"keyorix.db",       // SQLite database
 		"keyorix.log",      // Application logs
-		"certs/server.crt", // TLS certificate (if TLS enabled)
-		"certs/server.key", // TLS private key (if TLS enabled)
+		"certs/server.crt", // TLS certificate (only with --certificates self-signed)
+		"certs/server.key", // TLS private key (only with --certificates self-signed)
 	}
 
 	fmt.Println("Files that should exist after running 'keyorix-server admin init':")

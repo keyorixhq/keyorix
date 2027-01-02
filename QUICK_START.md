@@ -85,8 +85,14 @@ starting the server:
 
 ```bash
 export KEYORIX_MASTER_PASSWORD='choose-a-strong-passphrase'
-./bin/keyorix-server admin init --config ./keyorix.yaml
+./bin/keyorix-server admin init --certificates self-signed --config ./keyorix.yaml
 ```
+
+`--certificates self-signed` is the simple local path used in this page: it writes
+the self-signed `certs/server.crt` described below. A plain `admin init` (no flag,
+no terminal) writes the private-ca default instead, which creates no certificate
+file and needs a root-key passphrase and an export path before the server starts:
+see [docs/getting-started.md](docs/getting-started.md) for that flow.
 
 On a terminal, init ends with the admin recovery key screen (see
 [Generate the admin recovery key](#generate-the-admin-recovery-key) below);
@@ -103,7 +109,8 @@ The generated config is the secure baseline (ADR-112): TLS on and required, API
 rate limiting on, and `/metrics` behind a token. `admin init` generates the files
 it needs, all mode `0600`, and never prints their contents:
 
-- `certs/server.crt` and `certs/server.key`: a self-signed TLS certificate for
+- `certs/server.crt` and `certs/server.key` (written by `--certificates self-signed`):
+  a self-signed TLS certificate for
   `localhost`, this host's name, `127.0.0.1` and `::1`. Replace it with a
   CA-issued certificate (same paths) before other machines connect.
 - `secrets/metrics_token`: the bearer token `GET /metrics` requires
@@ -242,8 +249,8 @@ you. If you started the server without one, stop it, set
   `server.http.swagger_enabled: true` in `keyorix.yaml` (otherwise it returns 404)
 - Swagger UI: <https://localhost:8080/swagger/> — same setting
 
-The server speaks TLS from the first start, with the certificate `admin init`
-generated. `curl` needs to be told about it too:
+The server speaks TLS from the first start, with the certificate
+`admin init --certificates self-signed` generated. `curl` needs to be told about it too:
 `curl --cacert certs/server.crt https://localhost:8080/health`. A browser shows
 a warning for a self-signed certificate until you install a CA-issued one.
 
@@ -290,7 +297,7 @@ directory, write a Postgres config, fill in the connection block, then carry on 
 
 ```bash
 export KEYORIX_MASTER_PASSWORD='choose-a-strong-passphrase'
-./bin/keyorix-server admin init --storage-type postgres --config ./keyorix.yaml
+./bin/keyorix-server admin init --storage-type postgres --certificates self-signed --config ./keyorix.yaml
 # edit keyorix.yaml: under storage.database uncomment "Option B" and set host, port,
 # name, user and ssl_mode (require or verify-full outside a throwaway test)
 (umask 077 && printf %s 'the-database-password' > db_password)

@@ -21,8 +21,11 @@ layout A):
   OpenSSL 4.1 are not installed on the VM; their rows are the Mac run's.
 
 Still **not run**: Safari, Windows CryptoAPI and macOS `security verify-cert` (reasons and
-manual steps below), so the matrix does not yet allow the default to change. The default of
-`admin init` is unchanged.
+manual steps below), so the matrix does not yet allow the default to change. This describes
+the matrix at the time it was written: the default of `admin init` has since changed to
+private-ca for localhost (ADR-126 amendment of 2027-01-02; upgrade note
+[upgrading.d/admin-init-default-private-ca.md](../upgrading.d/admin-init-default-private-ca.md)),
+and the "Recommendation: do not flip yet" section below is superseded by it.
 
 ## What was exercised
 
