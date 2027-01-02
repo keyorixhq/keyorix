@@ -27,9 +27,9 @@ import (
 // fallback its KEK file, wrapped KEK and Shamir share files), the TLS and
 // certificate directories (HTTP, gRPC, BYO with its CA bundle, the cert cache,
 // the private CA's root key export, passphrase file and public root copy, the
-// ACME EAB files, the TSA CA bundle), the directories Keyorix writes for
-// others to collect (audit anchor publication, SIEM spool, evidence output),
-// and the directories of the *_FILE secrets. A relative path counts against
+// ACME EAB files, the TSA CA bundle, the identity-provider CA bundles), the
+// directories Keyorix writes for others to collect (audit anchor publication,
+// SIEM spool, evidence output), and the directories of the *_FILE secrets. A relative path counts against
 // both the config directory (what the key files resolve against) and the
 // working directory (what the TLS files resolve against). The server has no
 // configured log or backup directory: its log goes to stderr, and a backup
@@ -59,6 +59,13 @@ func recoverySheetDataDirs(cfg *config.Config) []sheetDataDir {
 		certs.BYO.CertFile, certs.BYO.KeyFile, certs.BYO.CABundleFile,
 		certs.PrivateCA.RootKeyExportPath, certs.PrivateCA.ExportCAFile,
 		cfg.Audit.CheckpointNotary.CACertPath,
+		cfg.IdentityProviders.CABundleFile,
+	}
+	for _, iss := range cfg.OIDC.Issuers {
+		files = append(files, iss.CABundleFile)
+	}
+	for _, p := range cfg.SSO.Providers {
+		files = append(files, p.CABundleFile)
 	}
 	// Secret files named in the config: a refusal names their directory as
 	// secretFileDirName too, like the *_FILE secrets.
