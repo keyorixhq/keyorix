@@ -30,7 +30,7 @@
 #   trial mode: KXI_ROOT (directory, required), KXI_PORT, KXI_GRPC_PORT
 #               (required), KXI_CPUS (default 0), KXI_SERVER_MEM (default
 #               1280M), KXI_PG_MEM (default 768M), KXI_PG_IMAGE (default
-#               postgres:17-alpine), KXI_PG_MAX_WAL (default 256MB: several
+#               postgres:17-alpine), KXI_PG_MAX_WAL (default 128MB: several
 #               instances share a small trial disk)
 set -euo pipefail
 
@@ -170,7 +170,7 @@ trial_mode() {
 	log "PostgreSQL container $pg (cpus $cpus, memory ${KXI_PG_MEM:-768M})"
 	sudo docker run -d --name "$pg" --cpuset-cpus "$cpus" --memory "${KXI_PG_MEM:-768M}" \
 		-e POSTGRES_HOST_AUTH_METHOD=trust -v "$dir/pgsock:/var/run/postgresql" -v "$dir/pgdata:/var/lib/postgresql/data" \
-		"$image" -c listen_addresses= -c max_wal_size="${KXI_PG_MAX_WAL:-256MB}" >/dev/null
+		"$image" -c listen_addresses= -c max_wal_size="${KXI_PG_MAX_WAL:-128MB}" >/dev/null
 	local i
 	for ((i = 0; i < 60; i++)); do
 		sudo docker exec "$pg" pg_isready -q -U postgres 2>/dev/null && break
