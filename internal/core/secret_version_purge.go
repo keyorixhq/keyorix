@@ -37,15 +37,21 @@ func (c *KeyorixCore) PurgeOldSecretVersions(ctx context.Context, secretID uint,
 		if herr := refuseUnderLegalHoldInTx(ctx, tx); herr != nil {
 			return herr
 		}
-		latest, lerr := tx.GetLatestSecretVersion(ctx, secretID)
-		if lerr != nil {
+		// The read only proves the secret has a version (ErrSecretVersionNotFound
+		// otherwise). The version reported as kept is the one the prune returns: on
+		// PostgreSQL a rotation can commit between this read and the prune's own
+		// statement, and the prune keeps the newer one (#6468).
+		if _, lerr := tx.GetLatestSecretVersion(ctx, secretID); lerr != nil {
 			return lerr
 		}
-		current = latest.VersionNumber
-		n, perr := tx.PruneSecretVersions(ctx, secretID, 1)
+		n, kept, perr := tx.PruneSecretVersions(ctx, secretID, 1)
 		if perr != nil {
 			return perr
 		}
+		if kept == 0 {
+			return fmt.Errorf("purge old versions of secret %d: no version left: %w", secretID, storage.ErrSecretVersionNotFound)
+		}
+		current = kept
 		removed = n
 		uid := actorID
 		row := mutationAuditRow{

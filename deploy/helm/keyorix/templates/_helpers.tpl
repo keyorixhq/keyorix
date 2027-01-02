@@ -165,7 +165,8 @@ add_header Strict-Transport-Security $keyorix_hsts always;
 {{/*
 Access-log masking (http context), D-W3. Same rules as web/nginx.conf (first
 matching rule wins): the setup-link token after /auth/setup/ (old links; new links
-carry it in the fragment), the whole query of an SSO/SAML path, and the whole query
+carry it in the fragment; /auth/setup/consume and /auth/setup/describe are token-free
+and stay readable), the whole query of an SSO/SAML path, and the whole query
 of any URL with a code, state or *token parameter. The format logs the masked URI
 and Referer instead of $request / $request_uri / $http_referer. Checked against
 web/nginx.conf, with sample lines, by deploy/nginx_access_log_mask_test.go.
@@ -173,6 +174,7 @@ web/nginx.conf, with sample lines, by deploy/nginx_access_log_mask_test.go.
 {{- define "keyorix.web.logMasking" -}}
 {{- $rules := list
   `"~*^((https?://[^/?]*)?/+auth/+setup/+consume/*)$" "$1";`
+  `"~*^((https?://[^/?]*)?/+auth/+setup/+describe/*)$" "$1";`
   `"~*^([^?]*?/auth/+setup/+)" "$1[MASKED]";`
   `"~*^([^?]*/auth/+(sso|saml)/[^?]*)[?]" "$1?[MASKED]";`
   `"~*^([^?]*)[?](.*[&;])?(code|state|[a-z_]*token)=" "$1?[MASKED]";` -}}

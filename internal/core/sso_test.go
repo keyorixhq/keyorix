@@ -249,7 +249,7 @@ func TestResolveSSOUser(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
 		ownerMiss(store, "okta", "okta|123")
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
-		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: ""}, nil)
+		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: "", IsActive: true, AccountState: AccountActive}, nil)
 		store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 		store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 		// The bind is a column-scoped compare-and-set from what was read (#2699),
@@ -274,7 +274,7 @@ func TestResolveSSOUser(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
 		ownerMiss(store, "okta", "okta|123")
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
-		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: "scim-1"}, nil)
+		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: "scim-1", IsActive: true, AccountState: AccountActive}, nil)
 		store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 		store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 		store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9),
@@ -349,7 +349,7 @@ func TestResolveSSOUser(t *testing.T) {
 	t.Run("verified email with NO subject still binds the account to this provider", func(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
 		// sub=="" so the owner and externalId lookups must not even run.
-		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: ""}, nil)
+		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: "", IsActive: true, AccountState: AccountActive}, nil)
 		store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 		store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 		store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9),
@@ -373,7 +373,7 @@ func TestResolveSSOUser(t *testing.T) {
 		c, store, _, _ := ssoTestCore(t)
 		ownerMiss(store, "okta", "okta|123")
 		store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), notFound())
-		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: "sso:okta:", SSOProvider: "okta"}, nil)
+		store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: "sso:okta:", SSOProvider: "okta", IsActive: true, AccountState: AccountActive}, nil)
 		store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9),
 			storage.SSOOwnerBinding{Provider: "okta", ExternalID: "sso:okta:"},
 			storage.SSOOwnerBinding{Provider: "okta", Subject: "okta|123", ExternalID: "sso:okta:okta|123"},
@@ -1034,7 +1034,7 @@ func TestResolveSSOUser_LostClaimToOtherProviderIsRefused(t *testing.T) {
 	c, store, _, _ := ssoTestCore(t)
 	store.On("GetUserBySSOOwner", mock.Anything, "okta", "okta|123").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
 	store.On("GetUserByExternalID", mock.Anything, "sso:okta:okta|123").Return((*models.User)(nil), fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), storage.ErrUserNotFound))
-	store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: ""}, nil)
+	store.On("GetUserByEmail", mock.Anything, "ada@x.io").Return(&models.User{ID: 9, ExternalID: "", IsActive: true, AccountState: AccountActive}, nil)
 	store.On("GetUserRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 	store.On("GetUserGroupRoleIDsAt", mock.Anything, mock.Anything, mock.Anything).Return([]uint{}, nil).Maybe()
 	store.On("SetUserSSOOwnerIfMatches", mock.Anything, uint(9), mock.Anything, mock.Anything, mock.Anything).Return(false, nil)

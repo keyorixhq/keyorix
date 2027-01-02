@@ -59,6 +59,9 @@ var wnGateEntries = []wnGateEntry{
 	{name: "passkey", passwordless: true, loginRow: "webauthn.passwordless_login"},
 }
 
+// wnCoreFactory builds the newWebAuthnSpecTestCore world on one backend.
+type wnCoreFactory func(t *testing.T) (*KeyorixCore, *gorm.DB)
+
 type wnGateWorld struct {
 	c       *KeyorixCore
 	db      *gorm.DB
@@ -69,10 +72,10 @@ type wnGateWorld struct {
 
 // newWNGateWorld is alice with the spec vector's passkey at MaxAttempts-1. corrupt
 // tampers the signature (the control: a failed assertion).
-func newWNGateWorld(t *testing.T, e wnGateEntry, expired, corrupt bool) *wnGateWorld {
+func newWNGateWorld(t *testing.T, mk wnCoreFactory, e wnGateEntry, expired, corrupt bool) *wnGateWorld {
 	t.Helper()
 	ctx := context.Background()
-	c, db := newWebAuthnSpecTestCore(t)
+	c, db := mk(t)
 	require.NoError(t, db.AutoMigrate(&models.PendingAuditEvent{}))
 	seedSpecCredential(t, c, db, 1)
 	c.loginLockout = postVerdictParityPolicy
@@ -129,9 +132,9 @@ func (w *wnGateWorld) attempt(t *testing.T) mfaGateOutcome {
 	return o
 }
 
-func wnLoginCalls(t *testing.T, e wnGateEntry, expired bool) []faultstorage.CallRecord {
+func wnLoginCalls(t *testing.T, mk wnCoreFactory, e wnGateEntry, expired bool) []faultstorage.CallRecord {
 	t.Helper()
-	w := newWNGateWorld(t, e, expired, false)
+	w := newWNGateWorld(t, mk, e, expired, false)
 	fs := faultstorage.NewFaultyStorage(w.c.storage, nil)
 	w.c.storage = fs
 	o := w.attempt(t)
@@ -143,9 +146,9 @@ func wnLoginCalls(t *testing.T, e wnGateEntry, expired bool) []faultstorage.Call
 
 // wnSweepCalls diffs the expired and unexpired traces; pre marks the calls before
 // the gate's run.
-func wnSweepCalls(t *testing.T, e wnGateEntry) []mfaSweepCall {
+func wnSweepCalls(t *testing.T, mk wnCoreFactory, e wnGateEntry) []mfaSweepCall {
 	t.Helper()
-	expired, plain := wnLoginCalls(t, e, true), wnLoginCalls(t, e, false)
+	expired, plain := wnLoginCalls(t, mk, e, true), wnLoginCalls(t, mk, e, false)
 	n := len(expired) - len(plain)
 	require.Positive(t, n, "%s: an expired password must add the gate's storage calls", e.name)
 	start := 0
@@ -174,6 +177,19 @@ func wnSweepCalls(t *testing.T, e wnGateEntry) []mfaSweepCall {
 
 func TestWebAuthnLogin_ExpiryGateEveryStorageFaultIsDeniedLikeAFailedAssertionOrHolds(t *testing.T) {
 	t.Parallel()
+	wnExpiryGateEveryStorageFault(t, newWebAuthnSpecTestCore)
+}
+
+// The same sweep over a migrated Postgres database (skipped without
+// KEYORIX_TEST_PG_DSN).
+func TestWebAuthnLogin_ExpiryGateEveryStorageFaultIsDeniedLikeAFailedAssertionOrHolds_Postgres(t *testing.T) {
+	pgTestDSN(t)
+	t.Parallel()
+	wnExpiryGateEveryStorageFault(t, newWebAuthnSpecTestCorePostgres)
+}
+
+func wnExpiryGateEveryStorageFault(t *testing.T, mk wnCoreFactory) {
+	t.Helper()
 
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
 	for _, e := range wnGateEntries {
@@ -181,7 +197,7 @@ func TestWebAuthnLogin_ExpiryGateEveryStorageFaultIsDeniedLikeAFailedAssertionOr
 			t.Parallel()
 
 			// Control: the unfaulted expired login delivers, with the gate's row and its own.
-			cw := newWNGateWorld(t, e, true, false)
+			cw := newWNGateWorld(t, mk, e, true, false)
 			co := cw.attempt(t)
 			require.Nil(t, co.panicked)
 			require.NoError(t, co.err)
@@ -190,7 +206,7 @@ func TestWebAuthnLogin_ExpiryGateEveryStorageFaultIsDeniedLikeAFailedAssertionOr
 			requireLoginRows(t, cw.db, "control", e.loginRow)
 
 			// Cost of a failed assertion.
-			kw := newWNGateWorld(t, e, true, true)
+			kw := newWNGateWorld(t, mk, e, true, true)
 			start := readLockoutState(t, kw.db, 1)
 			ko := kw.attempt(t)
 			require.Error(t, ko.err)
@@ -201,12 +217,12 @@ func TestWebAuthnLogin_ExpiryGateEveryStorageFaultIsDeniedLikeAFailedAssertionOr
 			}
 			control := ko.lockout
 
-			for _, g := range wnSweepCalls(t, e) {
+			for _, g := range wnSweepCalls(t, mk, e) {
 				for _, kind := range kinds {
 					name := fmt.Sprintf("%s#%d/%s", g.method, g.nth, kind)
 					t.Run(name, func(t *testing.T) {
 						t.Parallel()
-						w := newWNGateWorld(t, e, true, false)
+						w := newWNGateWorld(t, mk, e, true, false)
 						fs := faultstorage.NewFaultyStorage(w.c.storage, &faultstorage.FaultSpec{
 							Method: g.method, NthCall: g.nth, Kind: kind, Err: errors.New("injected: " + name),
 						})

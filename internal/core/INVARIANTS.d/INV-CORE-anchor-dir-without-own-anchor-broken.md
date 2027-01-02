@@ -16,4 +16,7 @@
   `TestAnchorRead_AfterKeyChange_OnlyUnrelatedKeyAnchor_Broken`, `TestAnchorRead_OnlyPreSealAnchor_NotBroken`,
   `TestAnchorRead_AfterKeyChange_WindowClosed_PlantedReplacedKeyFile_Broken`,
   `TestAnchorRead_AfterKeyChange_WindowClosed_RecordRowDeleted_Broken`; internal/core
-  `TestAuditAnchorRepublished_RecordBinding` (SQLite and PostgreSQL). The untrusted-seal-record exception has no test of its own.
+  `TestAuditAnchorRepublished_RecordBinding` (SQLite and PostgreSQL). The untrusted-seal-record exception:
+  `TestAnchorRead_MarkerSealedJunkOnly_UntrustedSealRecord_NotB4`, with the intact-seal control
+  `TestAnchorRead_MarkerSealedJunkOnly_IntactSealRecord_Broken` (internal/auditverify). Offline
+  counterpart: INV-ADMIN-offline-anchor-dir-without-own-anchor-refused.

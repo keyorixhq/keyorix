@@ -1,0 +1,5 @@
+### Added
+- **Per-replica admission limit (ADR-142), off by default.** With `server.admission.enabled: true` and `server.admission.max_in_flight` set, a replica works on at most that many authenticated API requests at once, REST and gRPC together; a request over it waits up to `server.admission.max_wait` and is then refused with `503 Overloaded` and `Retry-After` (gRPC `Unavailable` with a `retry-after` trailer). A refused request runs nothing and writes nothing. Revocations and other operations that narrow access, and break-glass, are never refused; probes, `/metrics`, `/auth/*` and unauthenticated requests are outside the limit; exports have their own sub-limit (`server.admission.export_max_in_flight`). New metrics `keyorix_admission_in_flight`, `_limit`, `_waiting`, `_wait_seconds`, `_refused_total` and `_exempt_total`.
+
+### Changed
+- **Operations that narrow access have their own per-principal rate-limit bucket.** A principal whose reads used up its rate limit can still revoke tokens, sessions, shares and grants, suspend and remove (see `docs/upgrading.d/narrowing-rate-limit-bucket.md`).

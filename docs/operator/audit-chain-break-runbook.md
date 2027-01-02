@@ -500,7 +500,7 @@ so that rows written from then on are certified again. The chain is then **resta
 the closed segment stays broken and its rows are not verified. The record is HMAC-signed with the
 checkpoint key, like every record in `audit_seals`.
 
-**What is built today, and what is not.** All of it is on `main` and in no release yet.
+**What is built today, and what is not.** All of it is on `main`; none of it is in v0.97.0 or earlier.
 `keyorix-server admin audit restart-chain` (section 7, option 5) verifies and prints the plan and
 its digest without `--confirm`; `--confirm --plan <digest>` writes the restart, and
 `--resume-seal <digest>` completes one that stopped part way. Built with it: the `RESTARTED`
@@ -592,6 +592,17 @@ it is a key mismatch, not a lost row.
 **d. An older binary.** After a retention purge, anchors use the v2 layout (`retanchor-v2`).
 A server older than that release reports the chain broken (`docs/CONFIGURATION.md`,
 `audit_checkpoints`). Do not downgrade after a purge; upgrade the verifier.
+
+The same holds during a rolling upgrade of several replicas on PostgreSQL. With
+`audit.anchor_publication.dir` set, every retention purge on the new binary that reaches into the
+chained rows writes the `v4p` anchor (`internal/core/audit_retention.go`,
+`internal/core/audit_retention_anchor.go`), which a replica still on the previous release cannot
+parse: that replica reads the chain as BROKEN. **Do not run an audit purge
+(`POST /api/v1/admin/jobs/purge-audit-logs`) until every replica runs the new release.** Nothing
+schedules the purge, so no setting needs to change. The PostgreSQL layout trigger
+(`internal/storage/store/audit_retention_anchor_trigger.go`) refuses an older binary's v2 write over
+a `v4` value, but it checks only the tag and is not a substitute for waiting; the wording and the
+limits are in this release's upgrade note on published audit anchors.
 
 **e. A restored older state.** `admin restore` refuses an archive behind the host's
 `.audit-highwater-witness` file, the destination database, or the newest anchor in the configured
@@ -697,7 +708,17 @@ after the break is not notarised: decide soon.
    one the restore writes into (the database's or a key file's directory), an empty
    `--anchor-dir`, or an empty configured directory while the archive's trail records
    `system.audit_anchor_publication_enabled` (or, after a retention purge removed that event, its
-   signed retention anchor carries the event's id; since 2026-12-26), refuses; files
+   signed retention anchor carries the event's id; since 2026-12-26), refuses. So does, since
+   2027-01-01 and with no `--allow-rollback` override, a configured directory that holds files of
+   which none is signed under the archive's checkpoint key version while the archive shows
+   publication was on (`none of the N files in the anchor directory ... is signed under this
+   archive's checkpoint key`): the server would read that directory `BROKEN` at its first start.
+   Move those files out of the anchor directory and keep them as evidence, then copy this
+   deployment's anchor files back (or mount the directory that holds them) and run the restore
+   again. Two cases are not refused, as the server reads them `not_proven`: an archive whose seal
+   record fails its signature (the restore's own verification refuses it with that reason), and
+   an archive taken right after `rotate-kek` whose directory still holds only anchors under the
+   replaced key (before the first anchor under the new key was published). Otherwise files
    under another key version or that do not parse are listed and not counted, except that a file
    under another key version whose head id is past the archive's newest event refuses as
    INDETERMINATE (the archive may be a rollback across a key change; since 2026-12-26). If you
@@ -797,8 +818,16 @@ after the break is not notarised: decide soon.
      the witness does; if its head is gone, the plan refuses until you name it and says which
      file certifies it. The plan prints `anchors read from:` and, per directory, how many files
      authenticate, how many are from before an earlier accepted loss, how many are signed under
-     another key version, and which entries are not anchors and why: these are notes, never a
-     refusal. A directory that is missing or unreadable, or a file in it that cannot be read,
+     another key version, and which entries are not anchors and why: these are notes, not a
+     refusal on their own. Since 2027-01-01 the command refuses, before `--confirm` is read, a
+     configured directory that holds files of which none is signed under the current checkpoint
+     key version while the trail records the publication marker (`none of the N files in the
+     anchor directory ... is signed under this database's checkpoint key`): a seal would publish a
+     fresh anchor into that directory and hide that its anchors were replaced. Move those files out
+     of the anchor directory and keep them as evidence, copy this deployment's anchor files back,
+     then run the command again. A seal record that fails its signature is refused with that
+     reason instead, and the window right after a key change (only anchors under the replaced key,
+     none under the new key recorded yet) is not refused. A directory that is missing or unreadable, or a file in it that cannot be read,
      refuses, naming the path. A file that claims the current key version but authenticates
      under no seal list the database holds refuses as a rollback (or an altered file). The
      command never writes there: after `--confirm` it prints `export a fresh anchor into <dir>
@@ -951,8 +980,8 @@ after the break is not notarised: decide soon.
 
 5. **Restart the chain in a new segment** (`keyorix-server admin audit restart-chain`, [ADR-134](../adr-134-audit-segment-restart.md)).
    For a break caused by modified rows with **no** surviving original and no signed artifact that
-   certifies their original hash, where options 1 to 4 do not apply. **On `main`, in no release
-   yet:** without `--confirm` it plans and writes nothing; `--confirm --plan <digest>` writes the
+   certifies their original hash, where options 1 to 4 do not apply. **On `main`, not in v0.97.0
+   or earlier:** without `--confirm` it plans and writes nothing; `--confirm --plan <digest>` writes the
    restart (section 3e). Run it with the server stopped:
 
    ```sh
@@ -1095,7 +1124,7 @@ after the break is not notarised: decide soon.
   options 1 and 2 of section 7 (ADR draft §5.5; sealing forged content in place was rejected).
   `system.audit_*` control events are not repaired by any command. The way forward for these
   cases is the segment restart (section 7, option 5, [ADR-134](../adr-134-audit-segment-restart.md)):
-  **on `main`, in no release yet**: until a release carries it, such a chain stays `BROKEN` and the
+  **on `main`, not in v0.97.0 or earlier**: on a binary without it, such a chain stays `BROKEN` and the
   ways forward remain options 1 and 2.
 - No documented way to take a consistent evidence snapshot of a broken chain with the product's
   own tooling: this runbook uses file copies and `pg_dump`. `admin backup` does not check the

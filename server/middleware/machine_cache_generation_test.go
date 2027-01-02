@@ -11,6 +11,8 @@ func resetTokenCacheForTest(t *testing.T) {
 	t.Helper()
 	tokenCacheMu.Lock()
 	tokenCache = map[string]tokenCacheEntry{}
+	clearedAt = map[string]time.Time{}
+	userEvictedAt = map[uint]time.Time{}
 	tokenCacheMu.Unlock()
 }
 

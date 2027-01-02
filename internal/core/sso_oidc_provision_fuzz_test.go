@@ -43,9 +43,10 @@ package core
 //   - an owner bind happens at most once, only on the victim account while it has no
 //     owner (or okta's subject-less owner, and the token carries a subject), only for a
 //     verified exact-email match, recording (okta, <sub>) and external id
-//     "sso:okta:<sub>" (a bare SCIM external id stays), from a valid state (a bind is
-//     permitted before the login gate refuses a suspended or inactive account: main
-//     behaviour, as for SAML);
+//     "sso:okta:<sub>" (a bare SCIM external id stays), from a valid state, and never
+//     onto an account that may not sign in (inactive, suspended, deprovisioned, blank
+//     or unknown state: SSO-SUSPENDED-LINK-1, as for SAML; main bound it before the
+//     login gate refused it);
 //   - an account is created only when AutoProvision is on, the state was valid, the
 //     email is non-blank, the email_verified claim was not present-and-unverified (an
 //     explicit "not verified" drops the email, so nothing is provisioned; an ABSENT
@@ -402,6 +403,13 @@ func ssoProvDomainOK(sel uint8, email string) bool {
 	return slices.Contains(list, strings.ToLower(domain))
 }
 
+// ssoProvVictimMaySignIn is the login gate as the specification states it: an active
+// account in a state that may sign in; a blank or unknown state fails closed.
+func ssoProvVictimMaySignIn(in ssoProvIn) bool {
+	return in.victimLive && slices.Contains([]string{AccountActive, AccountPendingFirstLogin, AccountPasswordResetRequired},
+		strings.TrimSpace(in.victimSt))
+}
+
 // ssoProvVerdict is the oracle; "" means no violation.
 func ssoProvVerdict(in ssoProvIn, obs ssoProvObs) string {
 	if len(obs.unclassed) > 0 {
@@ -432,6 +440,9 @@ func ssoProvVerdict(in ssoProvIn, obs ssoProvObs) string {
 		if cl.id != ssoProvVictimID || !victimBindable || !verified || in.email != ssoProvVictimEm || !stateOK ||
 			cl.to.Provider != "okta" || cl.to.Subject != in.sub || cl.to.ExternalID != wantExt {
 			return "owner bound outside the verified-email route onto an account with no owner"
+		}
+		if !ssoProvVictimMaySignIn(in) {
+			return "owner bound to an account that may not sign in"
 		}
 	}
 	if end, ok := eclOwnerOf(obs.victimEnd.SSOProvider, obs.victimEnd.SSOSubject, obs.victimEnd.ExternalID); victimOwned &&
@@ -524,8 +535,7 @@ func ssoProvVerdict(in ssoProvIn, obs ssoProvObs) string {
 	case ssoProvVictimID:
 		email = ssoProvVictimEm
 		owner, owned = eclOwnerOf(obs.victimEnd.SSOProvider, obs.victimEnd.SSOSubject, obs.victimEnd.ExternalID)
-		if !in.victimLive || !slices.Contains([]string{AccountActive, AccountPendingFirstLogin, AccountPasswordResetRequired},
-			strings.TrimSpace(in.victimSt)) {
+		if !ssoProvVictimMaySignIn(in) {
 			return "session minted for a suspended or inactive account"
 		}
 	case ssoProvBoundID:

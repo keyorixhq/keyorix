@@ -519,9 +519,10 @@ storage:
     #   REFUSES to start if the SQLite file above does not already exist,
     #   instead of creating a new, empty one in its place — see
     #   "Refusing to vivify a missing database" below.
-    # fdatasync: false              # default false. When true, SQLite commits
-    #   with fdatasync(2) instead of fsync(2) — see "Committing with
-    #   fdatasync" below. Linux/FreeBSD/illumos/NetBSD only; SQLite only.
+    # fdatasync: false              # default true: SQLite commits with
+    #   fdatasync(2) instead of fsync(2). Set false to commit with fsync — see
+    #   "Committing with fdatasync" below. Linux/FreeBSD/illumos/NetBSD only;
+    #   SQLite only.
     # PostgreSQL (recommended for production) — set type: postgres above:
     # dsn: "host=db user=keyorix dbname=keyorix port=5432 sslmode=require"
     # ...or field by field: host, port, name, user, and
@@ -840,35 +841,67 @@ after that, a missing file can only mean something went wrong.
 
 ### Committing with fdatasync
 
-`storage.database.fdatasync` (SQLite only, default `false`).
+`storage.database.fdatasync` (SQLite only, default `true` since the ADR-112 amendment of
+2026-12-31; `false` before).
 
-Every SQLite commit ends in a sync to stable storage. The driver's default is `fsync(2)`. With
-`fdatasync: true` the server switches the process to `fdatasync(2)` once, at storage start-up
-(`sqlite.Fdatasync(true)` in modernc.org/sqlite v1.62.0 or later). `fdatasync` writes the data and
-the metadata needed to read it back, file size included, but not the file's timestamps. On a
-journaling filesystem such as ext4 the timestamp update that `fsync` forces through the journal is
-often what a commit waits for, so a commit can be considerably faster.
+Every SQLite commit ends in a sync to stable storage. The driver's own default is `fsync(2)`. Unless
+the key is set to `false`, the server switches the process to `fdatasync(2)` once, at storage
+start-up (`sqlite.Fdatasync(true)` in modernc.org/sqlite). `fdatasync` writes the data and the
+metadata needed to read it back, file size included, but not the file's timestamps. On a journaling
+filesystem such as ext4 the timestamp update that `fsync` forces through the journal is often what a
+commit waits for, so a commit is faster. Nothing else changes: `synchronous=FULL` stays, every
+acknowledged commit is still synced before it is acknowledged, and no durability promise changes.
 
+- **Going back to fsync:** set `fdatasync: false` under `storage.database`. An explicit `false`
+  always wins: it also switches the process back if something earlier in the same process had
+  switched it on. The admin commands that
+  open the database themselves (`keyorix-server admin ...`) read the same key and apply the same value.
 - **Where it takes effect:** Linux, FreeBSD, illumos and NetBSD. On OpenBSD the C library maps
-  `fdatasync` to `fsync`, so nothing changes. On macOS and Windows the driver cannot switch: the
-  server logs one warning and keeps `fsync`. It never refuses to start over this option.
+  `fdatasync` to `fsync`, so nothing changes. On macOS and Windows the driver cannot switch and the
+  server keeps `fsync`; it logs one warning only if you set the key to `true` yourself (the default
+  is silent there). It never refuses to start over this option.
 - **PostgreSQL:** not affected. The option is never applied to the PostgreSQL backend.
-- **Durability trade-off:** upstream's reasoning is that skipping the timestamp update does not
-  weaken a commit's durability for SQLite's WAL and journal files on ext4 and xfs, and upstream
-  SQLite uses `fdatasync` on every Linux build. This project has a power-cut test of its own
-  (`scripts/powercut/run-dmflakey.sh`: audit commits on ext4 over a dm-flakey device, writes
-  dropped mid-run, remount, then `PRAGMA integrity_check`, audit-chain verification and a check
-  that every acknowledged commit is present), but no published result: earlier runs suspended the
-  device with a filesystem freeze, which flushes all dirty data before the cut and so cannot tell
-  `fsync` from `fdatasync`. The script now suspends with `--nolockfs`, and a re-run is pending.
-  dm-flakey models dropped writes, not the behaviour of a real disk's write cache, and xfs and
-  other filesystems are not covered. The default stays off.
-- **seccomp and other syscall filters:** with the option on, every commit issues `fdatasync`
-  instead of `fsync`. A filter that allows `fsync` but not `fdatasync` turns every commit into a
-  disk I/O error, and the failure shows up at runtime, not at start-up. Allow `fdatasync` wherever
-  `fsync` is allowed before enabling the option. The shipped Helm chart and systemd units use the
-  container runtime's `RuntimeDefault` profile or no syscall filter, and `RuntimeDefault` permits
-  `fdatasync`, so they need no change.
+- **Network filesystems are not supported** for the SQLite database (NFS, SMB/CIFS and similar),
+  with either sync call: SQLite's locking and sync guarantees do not hold on them. Use PostgreSQL, or
+  a local filesystem.
+- **seccomp and other syscall filters:** before switching, the server issues one `fdatasync` on a
+  small probe file next to the database (removed straight away). If a filter refuses it with
+  `EPERM` or `ENOSYS`, the server keeps `fsync`, starts normally and logs one warning naming the
+  cause; allow `fdatasync` wherever `fsync` is allowed, or set `fdatasync: false` to keep `fsync`
+  without the warning. Without the probe such a filter would turn every commit into a disk I/O
+  error. A filter whose action kills the process instead of returning an error kills it at this
+  probe, at start-up rather than at the first commit. The shipped Helm chart and systemd units use
+  the container runtime's `RuntimeDefault` profile or no syscall filter, and `RuntimeDefault`
+  permits `fdatasync`, so they need no change.
+- **Power-cut evidence:** `scripts/powercut/run-dmflakey.sh` writes audit commits to a filesystem
+  on a dm-flakey device, drops every write from a point mid-run (the device is suspended with
+  `--nolockfs`, so nothing is flushed first), remounts, and checks `PRAGMA integrity_check`, the
+  audit hash chain, that every commit acknowledged before the cut is present, and the filesystem
+  itself. 25 cuts per variant and filesystem (20 with the image in memory, 5 on a disk):
+
+  | Filesystem | fsync: acknowledged / lost | fdatasync: acknowledged / lost | syncs turned into no-ops: lost |
+  |---|---|---|---|
+  | ext4 | 480,002 / 0 | 502,639 / 0 | 23,529 of 23,529 |
+  | xfs | 503,689 / 0 | 513,179 / 0 | 18,958 of 18,958 |
+  | btrfs | 297,274 / 0 | 295,707 / 0 | 22,368 of 22,368 |
+  | ZFS 2.2.2 | 476,566 / 0 | 479,947 / 0 | 32,580 of 32,580 |
+
+  After every cut the integrity check was `ok`, the audit chain valid and the filesystem check
+  clean (ZFS: a scrub without errors). The last column is the negative control
+  (`--no-sync-control`): with every sync call turned into a no-op that reports success, the same
+  cut loses every acknowledged commit, which shows the setup does detect a missing sync.
+- **What the evidence does not show:** a drive whose volatile write cache acknowledges a flush it
+  has not done, torn sector writes, network filesystems, or cloud block volumes. dm-flakey drops
+  whole writes after the cut; it does not model a real disk's cache. The result is "no
+  acknowledged commit lost on these four filesystems over dm-flakey", not a proof for all power-loss
+  behaviour, and it holds equally for `fsync` and `fdatasync`.
+- **Speed, and what the evidence covers:** on one dedicated server, ext4 on a mirror of two SATA
+  SSDs (135 measured cells), write throughput rose by 36 % with 10 clients, 30 % with 50 and 31 %
+  with 200; a mixed 80/20 read/write load gained 6 to 12 %; reads were within noise; no block was
+  slower. One sync took 0.57 ms with `fdatasync` against 1.8 ms with `fsync`. Repeated identical
+  runs differed by up to 6.4 % in throughput, and by up to 46 % in p99 latency, so no p99 claim is
+  made. Speed was measured on ext4 only; the gain scales with how expensive a sync is on your
+  storage, so measure on your own if the number matters to you.
 - **Why the gain exists, and what removes it:** after a checkpoint that completed, SQLite rewinds
   the write-ahead log and overwrites it in place, so most commits write into space the file already
   has. Only a commit that grows the file has to pay for the file-size update, and `fdatasync` does
@@ -878,20 +911,12 @@ often what a commit waits for, so a commit can be considerably faster.
   `_pragma=journal_size_limit(...)` DSN parameter or `PRAGMA journal_size_limit`), or truncating the
   WAL after checkpoints (`PRAGMA wal_checkpoint(TRUNCATE)`). Keyorix does not set `journal_size_limit`
   by default; if you supply one in the database path, it is passed through unchanged, so leave it
-  unset when you enable `fdatasync`. How much a commit gains scales with how expensive a sync is on
-  your storage (the filesystem, the journal mode, the device), so the effect can be large on one
-  system and negligible on another. `fsync` stays the default.
+  unset to keep the gain.
 
   The only place the server itself truncates the WAL is the one-off
   `PRAGMA wal_checkpoint(TRUNCATE)` that `keyorix-server admin restore` runs on the staged database
   before it is swapped in; normal operation never does, so a running server keeps overwriting in
   place unless you add a `journal_size_limit` or truncate the WAL yourself.
-- **Measure on your hardware, and what the evidence covers:** this page gives no timings, because a
-  figure from one machine says little about yours. Enable `fdatasync` only after you have compared
-  commit latency with it off and on, on the target storage and filesystem, under your own write
-  pattern. The evidence behind the option is limited to ext4, and the power-cut test above models
-  one fault only (writes dropped at the cut). Nothing here shows the same result on xfs, on other
-  filesystems or against a real drive's volatile write cache.
 - **Tests that want the old fail-fast behaviour:** a test that relied on a second writer being
   refused at once by the shared cache should give `BeginTx` a context with a short deadline, rather
   than expect the driver to fail the transaction on its own.
@@ -3027,27 +3052,6 @@ license:
 
 See [`license_expiry`](#license_expiry) for the optional admin reminder.
 
-## minimum_cli_version
-
-A top-level string, empty by default (no floor). Set it to a semantic version such as
-`"1.2.0"` to make the CLI refuse to run against this server when the CLI build is older
-than that, or on a different major version. It is meant for forcing operators onto a CLI
-that carries a security fix. The server only *publishes* the value, on the
-unauthenticated `GET /api/v1/version` (so a CLI can check before it has credentials); the
-refusal is made by the CLI itself (`cli/internal/skew`), so it cannot stop an old
-CLI that skips the check, or a raw API client.
-
-The major-version refusal exists only while this key is set: with the key empty there is
-no floor at all, and a CLI on another major line gets at most an API-version warning and
-proceeds. The floor also fails open in two cases, both silently:
-
-- The server does not validate the value. The CLI applies the floor only when the value
-  has the form `MAJOR.MINOR.PATCH` (an optional leading `v` and a `-pre`/`+build` suffix
-  are allowed). Any other value, for example `"1.2"`, turns the floor off without a
-  warning on either side. Always write all three numbers.
-- A CLI build whose own version is not of that form (a `dev` or other non-release build)
-  skips the floor.
-
 ## sso
 
 Human single-sign-on login via **OIDC** (authorization-code flow). When enabled, the
@@ -3139,7 +3143,7 @@ sso:
 | `sso.providers[].saml.idp_metadata_xml` | none | The IdP's SAML metadata, inline: its entity ID, SSO URL and signing certificate. Takes precedence over `idp_metadata_file` when both are set. |
 | `sso.providers[].saml.idp_metadata_file` | none | Path to the same metadata. Read only when `idp_metadata_xml` is empty; it must be a regular file. Metadata that is missing or cannot be parsed means the provider is skipped (see below). |
 | `sso.providers[].saml.sp_entity_id` | none, required | Keyorix's own entity ID (conventionally its metadata URL). It must parse as a URL. An assertion is refused unless it has an `AudienceRestriction` naming exactly this value; a missing element is a rejection, not a pass. |
-| `sso.providers[].saml.acs_url` | none, required | The Assertion Consumer Service URL the IdP POSTs the response to, `<public-host>/auth/saml/<name>/acs`. Register this exact value at the IdP. The browser is sent back to `<scheme>://<host of acs_url>/auth/sso/complete`, so it must be an absolute URL with a host. |
+| `sso.providers[].saml.acs_url` | none, required | The Assertion Consumer Service URL the IdP POSTs the response to, `<public-host>/auth/saml/<name>/acs`. Register this exact value at the IdP. The browser is sent back to `<scheme>://<host of acs_url>/sso/complete`, so it must be an absolute URL with a host. |
 | `sso.providers[].saml.email_attribute` | `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress` | The assertion attribute holding the user's email. |
 | `sso.providers[].saml.name_attribute` | `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/displayname` | The attribute holding the display name. |
 | `sso.providers[].saml.groups_attribute` | `http://schemas.xmlsoap.org/claims/Group` | The attribute holding group names, used by `group_sync` and `group_role_map`. (`groups_claim` is OIDC-only.) |

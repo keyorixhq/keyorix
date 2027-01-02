@@ -3,7 +3,8 @@
 > **SUPERSEDED (2026-12-26, UPGRADE-ROLLBACK-DOCS-1): rollback way (a) below no longer works.**
 > This record is dated 2026-12-05 and describes the `main` of that day (schema epoch 11, floor 3; v0.97.0 is epoch 10, floor 3).
 > `main` has since raised the compatibility floor: to 15 (audit hash version 3) and to 16 (audit
-> segment restart), and records DEK rotation protocol 4. A v0.97.0 binary put back on data that
+> segment restart), and today is at schema epoch 21 and records DEK rotation protocol 5
+> (`internal/encryption/rotation_protocol.go`; v0.97.0 implements 2). A v0.97.0 binary put back on data that
 > `main` has served is **refused** (`database declares a minimum compatible schema epoch of 16`),
 > so the verdict line "ROLLBACK: PASS ... (a) Put the v0.97.0 binary back" and the sentence "both
 > versions are at compatibility floor 3" are no longer true. Way (b), restoring the pre-upgrade
@@ -69,7 +70,7 @@ GOWORK=off go -C cli build -o ../.scratch/keyorix-cli-main .
 
 `keyorix-server --version` prints `v0.97.0` (built 2026-11-25) for the release and `dev` for the main build.
 The `checksums.txt.sig` and `.pem` signature files were not verified: only the SHA-256 comparison was run.
-Main has no release yet, so one extra build carries a release-style version only through `-ldflags` (same
+The main build under test is not a release, so one extra build carries a release-style version only through `-ldflags` (same
 commit, no source change), used for the version-dependent startup rule in section 5:
 
 ```sh

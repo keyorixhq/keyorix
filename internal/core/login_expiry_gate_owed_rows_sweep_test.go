@@ -66,9 +66,22 @@ func requireLoginRows(t *testing.T, db *gorm.DB, what string, eventTypes ...stri
 
 func TestLogin_ExpiryGateDeliveredOutcomesCarryTheirAuditRows(t *testing.T) {
 	t.Parallel()
+	loginExpiryGateOwedRows(t, newLockoutTestCore)
+}
+
+// The same sweep over a migrated Postgres database (skipped without
+// KEYORIX_TEST_PG_DSN).
+func TestLogin_ExpiryGateDeliveredOutcomesCarryTheirAuditRows_Postgres(t *testing.T) {
+	pgTestDSN(t)
+	t.Parallel()
+	loginExpiryGateOwedRows(t, newLockoutTestCorePostgres)
+}
+
+func loginExpiryGateOwedRows(t *testing.T, mk lockoutCoreFactory) {
+	t.Helper()
 
 	// Control: the unfaulted expired login delivers, with both rows.
-	c, db := newExpiryGateCore(t, true)
+	c, db := newExpiryGateCoreOn(t, mk, true)
 	_, _, _, err := c.LoginPending(context.Background(), &LoginRequest{Username: "alice", Password: lockoutTestPassword})
 	require.NoError(t, err)
 	require.Equal(t, AccountPasswordResetRequired, NormalizeAccountState(reloadUser(t, db).AccountState))
@@ -76,12 +89,12 @@ func TestLogin_ExpiryGateDeliveredOutcomesCarryTheirAuditRows(t *testing.T) {
 	requireLoginRows(t, db, "control", "auth.login")
 
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
-	for _, g := range expiryGateCalls(t) {
+	for _, g := range expiryGateCalls(t, mk) {
 		for _, kind := range kinds {
 			name := fmt.Sprintf("%s#%d/%s", g.method, g.nth, kind)
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				pc, pdb := newExpiryGateCore(t, true)
+				pc, pdb := newExpiryGateCoreOn(t, mk, true)
 				fs := faultstorage.NewFaultyStorage(pc.storage, &faultstorage.FaultSpec{
 					Method: g.method, NthCall: g.nth, Kind: kind, Err: errors.New("injected: " + name),
 				})
@@ -102,6 +115,19 @@ func TestLogin_ExpiryGateDeliveredOutcomesCarryTheirAuditRows(t *testing.T) {
 
 func TestVerifyMFALogin_ExpiryGateDeliveredOutcomesCarryTheirAuditRows(t *testing.T) {
 	t.Parallel()
+	mfaExpiryGateOwedRows(t, newMFATestCore)
+}
+
+// The same sweep over a migrated Postgres database (skipped without
+// KEYORIX_TEST_PG_DSN).
+func TestVerifyMFALogin_ExpiryGateDeliveredOutcomesCarryTheirAuditRows_Postgres(t *testing.T) {
+	pgTestDSN(t)
+	t.Parallel()
+	mfaExpiryGateOwedRows(t, newMFATestCorePostgresMigrated)
+}
+
+func mfaExpiryGateOwedRows(t *testing.T, mk mfaCoreFactory) {
+	t.Helper()
 
 	kinds := []faultstorage.FaultKind{faultstorage.KindError, faultstorage.KindPanic, faultstorage.KindEffectThenError}
 	for _, e := range mfaGateEntries {
@@ -113,7 +139,7 @@ func TestVerifyMFALogin_ExpiryGateDeliveredOutcomesCarryTheirAuditRows(t *testin
 			}
 
 			// Control: the unfaulted expired login delivers, with both rows.
-			cw := newMFAGateWorld(t, e, true)
+			cw := newMFAGateWorld(t, mk, e, true)
 			co := cw.attempt(t, cw.code)
 			require.Nil(t, co.panicked)
 			require.NoError(t, co.err)
@@ -121,12 +147,12 @@ func TestVerifyMFALogin_ExpiryGateDeliveredOutcomesCarryTheirAuditRows(t *testin
 			requireExpiryGateRow(t, cw.db, "control")
 			requireLoginRows(t, cw.db, "control", loginRows...)
 
-			for _, g := range mfaSweepCalls(t, e) {
+			for _, g := range mfaSweepCalls(t, mk, e) {
 				for _, kind := range kinds {
 					name := fmt.Sprintf("%s#%d/%s", g.method, g.nth, kind)
 					t.Run(name, func(t *testing.T) {
 						t.Parallel()
-						w := newMFAGateWorld(t, e, true)
+						w := newMFAGateWorld(t, mk, e, true)
 						fs := faultstorage.NewFaultyStorage(w.c.storage, &faultstorage.FaultSpec{
 							Method: g.method, NthCall: g.nth, Kind: kind, Err: errors.New("injected: " + name),
 						})

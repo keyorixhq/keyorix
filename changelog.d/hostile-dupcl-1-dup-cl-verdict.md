@@ -1,0 +1,2 @@
+### Testing
+- **Hostile-server harness: a duplicate, conflicting Content-Length is never a complete delivery.** The `dup-cl` frame is rejected by net/http on every status and encoding label, so the plan now records it as incomplete with no delivered body (`internal/fuzzutil/hostile` and the `migrate/internal/hostile` copy). Oracles that trust the delivery verdict no longer count a `dup-cl` reply as delivered.

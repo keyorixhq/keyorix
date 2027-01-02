@@ -590,3 +590,31 @@ func TestUnmatchedPackageNameFailsLoudly(t *testing.T) {
 		t.Fatalf("exit %d; a sibling module path is not an unmatched advisory\n%s", code, out)
 	}
 }
+
+// An origin whose owner or name would change the API path the token goes to is an
+// error, never a repository to ask about.
+func TestOriginRepoRefusesPathChangingNames(t *testing.T) {
+	for _, origin := range []string{
+		"https://github.com/../advisories",
+		"https://github.com/owner/..",
+		"https://github.com/./repo",
+		"https://github.com/owner/repo?per_page=1",
+		"https://github.com/owner/repo#frag",
+		"https://github.com/owner/re%2Fpo",
+		"https://go.googlesource.com/..",
+		"https://go.googlesource.com/crypto?x=1",
+	} {
+		if repo, reason, err := originRepo(origin); err == nil {
+			t.Errorf("originRepo(%q) = %q, %q, nil; want an error", origin, repo, reason)
+		}
+	}
+	for origin, want := range map[string]string{
+		"https://github.com/go-gorm/postgres":    "go-gorm/postgres",
+		"https://github.com/owner/repo.name.git": "owner/repo.name",
+		"https://go.googlesource.com/crypto":     "golang/crypto",
+	} {
+		if repo, _, err := originRepo(origin); err != nil || repo != want {
+			t.Errorf("originRepo(%q) = %q, %v; want %q", origin, repo, err, want)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -19,6 +20,8 @@ import (
 	"golang.org/x/oauth2"
 	iamcredentials "google.golang.org/api/iamcredentials/v1"
 	"google.golang.org/api/option"
+
+	"github.com/keyorixhq/keyorix/internal/connect"
 )
 
 // The GCP dynamic backend built its IAM Credentials client with iamcredentials.NewService(ctx),
@@ -104,14 +107,17 @@ func gcpDynGzipBomb(t *testing.T, inflated int) []byte {
 	return buf.Bytes()
 }
 
-// gcpDynRedirect answers with a redirect to an endpoint that counts its hits.
-func gcpDynRedirect(t *testing.T) (reply func(w http.ResponseWriter), hits func() int) {
+// gcpDynRedirect answers with a redirect to an endpoint that counts its hits and records the
+// Authorization header of each.
+func gcpDynRedirect(t *testing.T) (reply func(w http.ResponseWriter), hits func() int, targetAuth func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	n := 0
+	var auth []string
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		n++
+		auth = append(auth, r.Header.Get("Authorization"))
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"accessToken":"ya29.from-redirect-target","expireTime":"2031-01-02T03:04:05Z"}`))
@@ -121,7 +127,9 @@ func gcpDynRedirect(t *testing.T) (reply func(w http.ResponseWriter), hits func(
 		w.Header().Set("Location", other.URL+"/v1/steal:generateAccessToken")
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}
-	return reply, func() int { mu.Lock(); defer mu.Unlock(); return n }
+	return reply,
+		func() int { mu.Lock(); defer mu.Unlock(); return n },
+		func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), auth...) }
 }
 
 // A normal Issue works through the hardened client, and the request carries the caller's
@@ -145,7 +153,7 @@ func TestGCPEngine_HardenedClient_IssueWorksAndCredentialsAttach(t *testing.T) {
 // A redirect from the IAM Credentials endpoint is not followed: the credentialed request (and
 // the minted token in the reply) must not be bounced elsewhere.
 func TestGCPEngine_HardenedClient_RefusesRedirects(t *testing.T) {
-	reply, hits := gcpDynRedirect(t)
+	reply, hits, _ := gcpDynRedirect(t)
 	srv := httptest.NewServer(&gcpFakeIAMCredentials{reply: reply})
 	defer srv.Close()
 
@@ -204,40 +212,102 @@ func TestGCPEngine_HardenedClient_TimesOutOnSilentPeer(t *testing.T) {
 	assert.Less(t, time.Since(start), 5*time.Second)
 }
 
-// Negative control: the client the backend used before (iamcredentials.NewService with the SDK
-// default HTTP client; only the endpoint and the token source swapped in) follows the redirect
-// and accepts the oversized and the inflated reply, so the tests above fail for the reason they
-// claim (the hardened client), not because the fake server or the decoder refuses anyway.
-func TestGCPEngine_SDKDefaultClient_FollowsRedirectsAndReadsWithoutLimit(t *testing.T) {
-	defaultEngine := func(url string) *GCPEngine {
-		svc, err := iamcredentials.NewService(context.Background(),
-			option.WithEndpoint(url+"/"),
-			option.WithTokenSource(oauth2.StaticTokenSource(&oauth2.Token{AccessToken: gcpDynTestCaller, TokenType: "Bearer"})))
-		require.NoError(t, err)
-		return &GCPEngine{minter: &realGCPMinter{svc: svc}}
-	}
+// Controls. Each hardened-client test above passes only because one guard holds, so each guard
+// gets a control: the same production client with that one guard removed, against the same
+// fixture, must show the exposure. If a control stops showing it (the fixture or the decoder
+// refuses anyway), the hardened-client test it backs would pass without the guard and is vacuous.
+//
+// The controls are the production constructors with a guard knocked out in the test, not the SDK
+// default client: what that client does changes with the SDK version (the auth library's default
+// client stopped following redirects), the guard set under test does not.
 
-	reply, hits := gcpDynRedirect(t)
-	redir := httptest.NewServer(&gcpFakeIAMCredentials{reply: reply})
-	defer redir.Close()
-	cred, _, err := defaultEngine(redir.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
-	require.NoError(t, err, "the SDK default client follows the redirect")
+func gcpDynControlTokenSource() oauth2.TokenSource {
+	return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: gcpDynTestCaller, TokenType: "Bearer"})
+}
+
+// gcpDynNoRedirectGuardEngine is the engine's client (connect.GoogleAPIHTTPClient over
+// connect.HardenedTransport, as newRealGCPMinter builds it) with only CheckRedirect removed.
+func gcpDynNoRedirectGuardEngine(t *testing.T, url string) *GCPEngine {
+	t.Helper()
+	ctx := context.Background()
+	hc, err := connect.GoogleAPIHTTPClient(ctx, connect.HardenedTransport(), gcpHTTPTimeout,
+		option.WithScopes(iamcredentials.CloudPlatformScope), option.WithTokenSource(gcpDynControlTokenSource()))
+	require.NoError(t, err)
+	require.NotNil(t, hc.CheckRedirect, "GoogleAPIHTTPClient no longer sets CheckRedirect: the redirect guard moved, update this control")
+	hc.CheckRedirect = nil
+	svc, err := iamcredentials.NewService(ctx, option.WithEndpoint(url+"/"), option.WithHTTPClient(hc))
+	require.NoError(t, err)
+	return &GCPEngine{minter: &realGCPMinter{svc: svc}}
+}
+
+// gcpDynNoSizeCapEngine is newRealGCPMinter itself (redirects still refused, same timeout) over a
+// plain transport instead of connect.HardenedTransport: the response cap is the only guard missing.
+func gcpDynNoSizeCapEngine(t *testing.T, url string) *GCPEngine {
+	t.Helper()
+	m, err := newRealGCPMinter(context.Background(), http.DefaultTransport.(*http.Transport).Clone(),
+		gcpTestEndpoint{endpoint: url + "/", tokenSource: gcpDynControlTokenSource()})
+	require.NoError(t, err)
+	return &GCPEngine{minter: m}
+}
+
+// Control for TestGCPEngine_HardenedClient_RefusesRedirects: without CheckRedirect the same
+// fixture is followed, the redirect target is contacted and receives the caller's bearer token.
+func TestGCPEngine_Control_NoRedirectGuardFollowsRedirect(t *testing.T) {
+	reply, hits, targetAuth := gcpDynRedirect(t)
+	srv := httptest.NewServer(&gcpFakeIAMCredentials{reply: reply})
+	defer srv.Close()
+
+	cred, _, err := gcpDynNoRedirectGuardEngine(t, srv.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
+	require.NoError(t, err, "without the redirect guard the client must follow the redirect")
 	assert.Equal(t, "ya29.from-redirect-target", cred.Fields["access_token"])
 	assert.Equal(t, 1, hits())
+	assert.Equal(t, []string{"Bearer " + gcpDynTestCaller}, targetAuth(), "the credentialed request is bounced to the redirect target")
+}
 
-	big := httptest.NewServer(&gcpFakeIAMCredentials{reply: gcpDynOversized(3 << 20)})
-	defer big.Close()
-	cred, _, err = defaultEngine(big.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
-	require.NoError(t, err, "the SDK default client reads a body over the cap")
+// Control for TestGCPEngine_HardenedClient_OversizedBodyFails: without the response cap the same
+// oversized reply is accepted whole.
+func TestGCPEngine_Control_NoSizeCapReadsOversizedBody(t *testing.T) {
+	srv := httptest.NewServer(&gcpFakeIAMCredentials{reply: gcpDynOversized(3 << 20)})
+	defer srv.Close()
+
+	cred, _, err := gcpDynNoSizeCapEngine(t, srv.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
+	require.NoError(t, err, "without the response cap the client must accept a body over it")
 	assert.Len(t, cred.Fields["access_token"], 3<<20)
+}
 
+// Control for TestGCPEngine_HardenedClient_GzipBombFailsWithBoundedRead: without the response cap
+// the whole bomb is inflated and read (a smaller bomb than the positive test, to keep the control cheap).
+func TestGCPEngine_Control_NoSizeCapInflatesGzipBomb(t *testing.T) {
 	bomb := gcpDynGzipBomb(t, 24<<20)
-	gz := httptest.NewServer(&gcpFakeIAMCredentials{reply: func(w http.ResponseWriter) {
+	srv := httptest.NewServer(&gcpFakeIAMCredentials{reply: func(w http.ResponseWriter) {
 		w.Header().Set("Content-Encoding", "gzip")
 		_, _ = w.Write(bomb)
 	}})
-	defer gz.Close()
-	cred, _, err = defaultEngine(gz.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
-	require.NoError(t, err, "the SDK default client inflates the whole bomb")
+	defer srv.Close()
+
+	cred, _, err := gcpDynNoSizeCapEngine(t, srv.URL).Issue(context.Background(), gcpDynTestConfig, "", time.Hour)
+	require.NoError(t, err, "without the response cap the client must inflate the whole bomb")
 	assert.GreaterOrEqual(t, len(cred.Fields["access_token"]), 24<<20)
+}
+
+// Control for TestGCPEngine_HardenedClient_TimesOutOnSilentPeer: with the client timeout removed
+// the same silent peer holds the Issue until the caller's own deadline.
+func TestGCPEngine_Control_NoTimeoutHangsOnSilentPeer(t *testing.T) {
+	old := gcpHTTPTimeout
+	gcpHTTPTimeout = 0
+	defer func() { gcpHTTPTimeout = old }()
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(&gcpFakeIAMCredentials{reply: func(http.ResponseWriter) { <-release }})
+	defer srv.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, _, err := gcpDynTestEngine(srv.URL).Issue(ctx, gcpDynTestConfig, "", time.Hour)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, context.DeadlineExceeded), "only the caller's deadline ends the call: %v", err)
+	assert.GreaterOrEqual(t, time.Since(start), 650*time.Millisecond)
 }

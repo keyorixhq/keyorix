@@ -106,7 +106,12 @@ hash chain, and `NORMAL` in WAL mode only syncs at checkpoint boundaries, not on
 every commit, so a committed audit entry could be lost on an OS crash or power
 loss. `FULL` costs a sync per commit; that is the price of "the audit entry was
 written" and "the audit entry survives a host crash" being the same claim.
-Keep the database file on local SSD rather than network storage.
+That sync is `fdatasync(2)` by default on Linux, FreeBSD, illumos and NetBSD
+(`storage.database.fdatasync`, see "Committing with fdatasync" in
+[CONFIGURATION.md](CONFIGURATION.md)); on ext4 it measured about a third
+faster for writes than `fsync(2)`, with the same power-cut result.
+Keep the database file on local SSD rather than network storage; network
+filesystems are not supported for it.
 
 ### Long readers
 

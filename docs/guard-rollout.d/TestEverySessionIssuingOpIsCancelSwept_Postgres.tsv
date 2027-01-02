@@ -1,0 +1,1 @@
+TestEverySessionIssuingOpIsCancelSwept_Postgres	server/faultops	#6434	the same guard as TestEverySessionIssuingOpIsCancelSwept run on Postgres worlds (no new rule, a new backend); report-only on pull requests until the first green nightly on main.
