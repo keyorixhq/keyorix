@@ -268,6 +268,9 @@ func TestBootExitCodes_UnreachableKMSIs75(t *testing.T) {
 	}
 	bin := buildServerBinary(t)
 	// The stub: an address nothing listens on, so every KMS call is refused.
+	// freeTCPPort here is a port nothing must answer on (a closed-port dial, not a
+	// bind): another process taking it first would only change the error, and no
+	// child binds it, so child_port_retry_test.go's retry does not apply.
 	e, env := awsKMSInstall(t, bin, "http://127.0.0.1:"+freeTCPPort(t))
 	code, stderr := bootAttempt(t, e, env)
 	if code != 75 {
@@ -311,6 +314,7 @@ func TestBootExitCodes_PostgresDownIs75(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs the server")
 	}
+	// A closed-port dial, not a bind (see the KMS test above): nothing is retried.
 	e := postgresInstall(t, "host=127.0.0.1 port="+freeTCPPort(t)+" user=keyorix dbname=keyorix sslmode=disable connect_timeout=5")
 	code, stderr := bootAttempt(t, e, bootEnv(e, "KEYORIX_DB_PASSWORD=edge-test-db-password"), "--passphrase-file=./pass")
 	if code != 75 {
