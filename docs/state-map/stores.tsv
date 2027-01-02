@@ -181,6 +181,12 @@ scripts/fuzzing/resguardmeasure/report.go (os.WriteFile)	file_write	scripts/fuzz
 scripts/fuzzing/seeds/main.go (os.WriteFile)	file_write	scripts/fuzzing/seeds	1
 scripts/fuzzing/sinkmap/main.go (os.WriteFile)	file_write	scripts/fuzzing/sinkmap	2
 scripts/fuzzing/statevocab/main.go (os.WriteFile)	file_write	scripts/fuzzing/statevocab	3
+scripts/longsoak/kxsoak/bootstrap.go (os.WriteFile)	file_write	scripts/longsoak/kxsoak	1
+scripts/longsoak/kxsoak/load.go (os.OpenFile)	file_write	scripts/longsoak/kxsoak	1
+scripts/longsoak/kxsoak/load.go (os.WriteFile)	file_write	scripts/longsoak/kxsoak	1
+scripts/longsoak/kxsoak/report.go (os.WriteFile)	file_write	scripts/longsoak/kxsoak	2
+scripts/longsoak/kxsoak/svg.go (os.WriteFile)	file_write	scripts/longsoak/kxsoak	1
+scripts/longsoak/kxsoak/verify.go (os.WriteFile)	file_write	scripts/longsoak/kxsoak	1
 scripts/metrics/cfgkeys/main.go (os.WriteFile)	file_write	scripts/metrics/cfgkeys	1
 scripts/metrics/surfacewalk/startup.go (os.Create)	file_write	scripts/metrics/surfacewalk	1
 scripts/migrate/rssrun/main.go (os.Create)	file_write	scripts/migrate/rssrun	1
