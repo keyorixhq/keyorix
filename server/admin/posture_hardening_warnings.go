@@ -20,6 +20,8 @@ const (
 
 	warnMaxLockoutAttempts = 20
 	warnMinLockoutDuration = time.Minute
+
+	warnMaxCheckpointInterval = 24 * time.Hour
 )
 
 // collectHardeningWarnings adds the settings an operator usually wants to
@@ -32,6 +34,7 @@ func collectHardeningWarnings(cfg *config.Config, report *postureReport) {
 	warnDevelopmentCORS(cfg, report)
 	warnNonLoopbackBind(cfg, report)
 	warnAuditDurabilityStandard(cfg, report)
+	warnRareAuditCheckpoints(cfg, report)
 	warnSessionTTLs(cfg, report)
 }
 
@@ -124,6 +127,19 @@ func warnAuditDurabilityStandard(cfg *config.Config, report *postureReport) {
 	if st.Level == config.AuditDurabilityStandard {
 		report.warn(fmt.Sprintf("%s is standard (or the deprecated insecure_audit_skip_durable_sync is true): an OS crash or power loss can lose the last audit rows; set %s: strict to wait for the disk sync",
 			config.AuditDurabilitySettingName, config.AuditDurabilitySettingName))
+	}
+}
+
+// warnRareAuditCheckpoints reports checkpoints that are on but scheduled so far
+// apart that the chain goes unsigned and unverified for days. Switching them off
+// is the registry entry audit_checkpoints.insecure_disable_audit_checkpoints.
+func warnRareAuditCheckpoints(cfg *config.Config, report *postureReport) {
+	if cfg.AuditCheckpoints.Disabled {
+		return
+	}
+	if every := cfg.AuditCheckpoints.GetInterval(); every > warnMaxCheckpointInterval {
+		report.warn(fmt.Sprintf("audit_checkpoints.schedule is %s, longer than %s: the audit chain is signed and re-verified only that often, so a database writer can rewrite it undetected in between; set it to 24h (the built-in default) or less",
+			every, warnMaxCheckpointInterval))
 	}
 }
 

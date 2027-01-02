@@ -163,3 +163,20 @@ func TestPostureCommand_WarnsOnLoginLockoutTunedAway(t *testing.T) {
 		}
 	})
 }
+
+// #6528: checkpoints that are on but written almost never.
+func TestPostureCommand_WarnsOnRareAuditCheckpoints(t *testing.T) {
+	runPostureWarnCases(t, []postureWarnCase{{
+		name:        "schedule above 24h",
+		key:         "audit_checkpoints.schedule",
+		past:        postureFixtureYAML + "audit_checkpoints:\n  schedule: \"87600h\"\n",
+		want:        "audit_checkpoints.schedule is 87600h0m0s, longer than 24h0m0s: the audit chain is signed and re-verified only that often, so a database writer can rewrite it undetected in between; set it to 24h (the built-in default) or less",
+		atThreshold: postureFixtureYAML + "audit_checkpoints:\n  schedule: \"24h\"\n",
+	}})
+
+	t.Run("disabled checkpoints are the registry deviation, not a warning", func(t *testing.T) {
+		for _, line := range postureWarnLines(t, postureFixtureYAML+"audit_checkpoints:\n  insecure_disable_audit_checkpoints: true\n  schedule: \"87600h\"\n") {
+			assert.NotContains(t, line, "audit_checkpoints")
+		}
+	})
+}

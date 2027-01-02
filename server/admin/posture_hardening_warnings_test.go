@@ -54,6 +54,7 @@ func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
 			c.Server.HTTP.Host = "0.0.0.0"
 		}, "HTTP listener binds 0.0.0.0", "bind 127.0.0.1 behind a reverse proxy"},
 		{"audit durability standard", func(c *config.Config) { c.Storage.Database.AuditDurability = string(config.AuditDurabilityStandard) }, "audit_durability is standard", "audit_durability: strict"},
+		{"rare audit checkpoints", func(c *config.Config) { c.AuditCheckpoints.Schedule = "720h" }, "audit_checkpoints.schedule is 720h0m0s", "set it to 24h"},
 		{"long access TTL", func(c *config.Config) { c.Session.AccessTTL = "72h" }, "session.access_ttl is 72h0m0s", "set it to 30m or 1h"},
 		{"long absolute TTL", func(c *config.Config) { c.Session.AbsoluteTTL = "720h" }, "session.absolute_ttl is 720h0m0s", "set it to 12h or 24h"},
 	} {
