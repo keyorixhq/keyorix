@@ -431,15 +431,6 @@ func TestListAnomalyAlerts_UnacknowledgedAlias(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
 
-func TestAcknowledgeAnomalyAlert_ValidID_NoCore(t *testing.T) {
-	// Exercises the valid-ID parse branch inside AcknowledgeAnomalyAlert while the
-	// nil-coreService guard catches it downstream.
-	req := withChiParam(httptest.NewRequest(http.MethodPost, "/", nil), "id", "1")
-	w := httptest.NewRecorder()
-	AcknowledgeAnomalyAlert(w, req)
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
 // ── AdminJobsHandler — unauthorized paths ────────────────────────────────────
 
 func TestAdminJobsHandler_RunAnomalyAlerts_Unauthorized(t *testing.T) {
@@ -1948,16 +1939,6 @@ func TestCatalogHandler_CreateProjectEnvironment_EmptyNameS5(t *testing.T) {
 	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
 }
 
-// ── catalog.go — RestoreEnvironment — additional bad-projectId path ──────────
-
-func TestCatalogHandler_RestoreEnvironment_BadProjectIDS5(t *testing.T) {
-	h := newCatalogHandlerS4(t)
-	req := withChiParams(httptest.NewRequest(http.MethodPost, "/", nil), map[string]string{"projectId": "bad", "id": "1"})
-	w := httptest.NewRecorder()
-	h.RestoreEnvironment(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
 // ── connect_grants_proxy.go — ListConnectRefGrantsProxy / ListConnectRefGrantsByConnectorProxy ──
 
 // ── dynamic_secrets.go — ListConfigs happy path ─────────────────────────────
@@ -3393,14 +3374,6 @@ func TestMachineIdentityHandler_ClassifyMachineToken_WithProjectID_S5(t *testing
 	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
 }
 
-func TestMachineIdentityHandler_CreateOIDCBinding_BadJSON_S5(t *testing.T) {
-	h := newCatalogHandlerS4(t)
-	req := withUserCtx(withChiParams(httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{bad")), map[string]string{"id": "1", "machineId": "1"}))
-	w := httptest.NewRecorder()
-	h.CreateOIDCBinding(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
 func TestMachineIdentityHandler_ListOIDCBindings_WithProjectID_S5(t *testing.T) {
 	h := newCatalogHandlerS4(t)
 	req := withChiParams(httptest.NewRequest(http.MethodGet, "/", nil), map[string]string{"id": "1", "machineId": "1"})
@@ -3506,12 +3479,4 @@ func TestProjectMembers_ListProjectMembers_WithProjectID_S5(t *testing.T) {
 	h.ListProjectMembers(w, req)
 	// Empty DB → not 401
 	assert.NotEqual(t, http.StatusUnauthorized, w.Code)
-}
-
-func TestProjectMembers_UpdateProjectMember_BadJSON_S5(t *testing.T) {
-	h := newCatalogHandlerS4(t)
-	req := withUserCtx(withChiParams(httptest.NewRequest(http.MethodPut, "/", strings.NewReader("{bad")), map[string]string{"id": "1", "userId": "1"}))
-	w := httptest.NewRecorder()
-	h.UpdateProjectMember(w, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
 }

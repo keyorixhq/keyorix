@@ -194,3 +194,20 @@ drift_patch() {
 	# the hint is the last line, so it is the one that is read
 	[[ "${lines[${#lines[@]}-1]}" == "check-patches: regenerate a stale plant"* ]]
 }
+
+@test "check-patches: a stale entry names the commit that last touched the file" {
+	add_entry e1 TARGET=FuzzGuard
+	printf 'package a\n\nvar Guard = true\nvar Other = 1\n' >"$R/a.go"
+	git -C "$R" -c user.email=t@t -c user.name=t commit -q -am "fix(a): unrelated change (#1234)"
+	stale_patch >"$E/e1.patch"
+	check
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"last touched by: "*" fix(a): unrelated change (#1234)"* ]]
+}
+
+@test "check-patches: a patch that applies prints no last-touched line" {
+	add_entry e1
+	check
+	[ "$status" -eq 0 ]
+	[[ "$output" != *"last touched by"* ]]
+}

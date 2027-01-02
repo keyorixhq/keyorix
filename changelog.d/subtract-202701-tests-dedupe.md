@@ -1,0 +1,2 @@
+### Testing
+- **Duplicate tests and dead skips removed (SUBTRACT-202701).** Six tests that were byte-for-byte copies of another test in the same package are deleted (one in `internal/saml`, five in `server/http/handlers`); the copy that stays is the older or closure-referenced one. Two skips whose reason no longer holds are gone: the #4058 skip in the process-crash backup test (backup now refuses while a `.pending` key exists, `INV-ADMIN-backup-refuses-pending-rotation`) and the gRPC name-text skip that waited for PR #5935, which has merged.

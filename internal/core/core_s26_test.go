@@ -436,6 +436,8 @@ func TestRestoreUser_Success(t *testing.T) {
 	ms.On("RestoreUser", mock.Anything, uint(5)).Return(nil)
 	restored := &models.User{ID: 5, Username: "alice", AccountState: "active"}
 	ms.On("GetUser", mock.Anything, uint(5)).Return(restored, nil)
+	// ADR-139: the restore's transaction re-checks the acting admin (actor 1 != target 5).
+	ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, IsActive: true, AccountState: AccountActive}, nil)
 	// #2677 sweep: column-scoped writes, no full-row UpdateUser.
 	ms.On("UpdateUserIfActiveStateMatches", mock.Anything, mock.AnythingOfType("*models.User"), false).Return(true, nil)
 	ms.On("SetAccountState", mock.Anything, uint(5), AccountPasswordResetRequired, mock.Anything).Return(nil)

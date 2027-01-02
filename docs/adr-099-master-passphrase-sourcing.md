@@ -40,7 +40,13 @@ precedence, before falling back to `KEYORIX_MASTER_PASSWORD`:
    so a symlink is refused rather than followed to an arbitrary target, and
    the permission check is done via `fstat` on the same fd used to read (not
    a separate `stat`-then-`open`), so there's no TOCTOU window for the file
-   to be swapped between the check and the read.
+   to be swapped between the check and the read. One exception, added
+   2027-01-02 after the shipped unit was booted on a real systemd host: a
+   systemd credential, which systemd hands a `User=` service as root-owned
+   0440 (group root, read through an ACL entry), is accepted when it is
+   root-owned, has no group write or execute bit and nothing for others, and
+   sits directly inside a root-owned `$CREDENTIALS_DIRECTORY` nobody else can
+   write (`secretenv.IsSystemdCredential`).
 3. **`--passphrase-stdin`** — read from stdin. No echo (via
    `golang.org/x/term`, matching every other secret-value prompt already in
    this CLI — `internal/cli/secret/create.go` and siblings) when stdin is an

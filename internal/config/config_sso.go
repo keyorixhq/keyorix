@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -192,8 +193,56 @@ func validateSSOAudienceIsolation(c *Config) error {
 }
 
 // validateSSOSection checks sso: provider names, IdP-initiated login and audience isolation (Validate step).
+// ssoAdminTierRoleNames are the role names validateSSODefaultRoleNotAdminTier
+// refuses. Config load has no database, so it applies only the NAME part of
+// internal/core's idpAutoGrantEscalationVerdict; this must equal core's
+// adminRoleNames (TestSSOAdminTierRoleNames_EqualCoreAdminRoleNames pins it).
+// A custom role that is admin-tier by its bypass flag or by roles.assign is
+// refused at start-up instead (server wireSSODefaultRoleRefusal).
+var ssoAdminTierRoleNames = []string{"super_admin", "admin", "system_admin", "project_admin"}
+
+// SSOAdminTierRoleNames returns a copy of the role names config load refuses as
+// an auto-provisioning provider's default_role.
+func SSOAdminTierRoleNames() []string { return slices.Clone(ssoAdminTierRoleNames) }
+
+// SSODefaultRoleAdminTierProblem is the one wording for an auto-provisioning
+// provider whose default_role is administrator-tier, used by config load and by
+// the start-up check. It names the provider, the field and the role only.
+func SSODefaultRoleAdminTierProblem(provider, role string) string {
+	return fmt.Sprintf("sso provider %q: default_role %s is an administrator-tier role and auto_provision is on, "+
+		"so every account this provider creates at first sign-in would be an administrator; "+
+		"set default_role to a non-administrator role (for example system_viewer), or set auto_provision: false, "+
+		"and grant administrator roles to named accounts explicitly", provider, role)
+}
+
+// validateSSODefaultRoleNotAdminTier (#6526) refuses an enabled SSO section with
+// a provider that JIT-provisions accounts (auto_provision) and gives each of
+// them an administrator role as default_role: anyone the IdP lets sign in would
+// become an administrator. The role is trimmed, as provisionSSOUser trims it;
+// role names resolve by exact match there, so no case folding here. Nothing is
+// refused with sso.enabled false or auto_provision off, where default_role
+// grants nothing. Aggregates every offending provider into one error.
+func validateSSODefaultRoleNotAdminTier(sso SSOConfig) error {
+	if !sso.Enabled {
+		return nil
+	}
+	var problems []string
+	for _, p := range sso.Providers {
+		if role := strings.TrimSpace(p.DefaultRole); p.AutoProvision && slices.Contains(ssoAdminTierRoleNames, role) {
+			problems = append(problems, SSODefaultRoleAdminTierProblem(p.Name, role))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("sso: %s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
 func validateSSOSection(c *Config) error {
 	if err := validateSSOProviderNames(c.SSO); err != nil {
+		return err
+	}
+	if err := validateSSODefaultRoleNotAdminTier(c.SSO); err != nil {
 		return err
 	}
 	if err := validateSSOIDPInitiated(c.SSO); err != nil {

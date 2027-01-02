@@ -15,9 +15,11 @@
 # /var/lib/keyorix, readable only by the service user. Keep the config's paths
 # relative so they resolve next to the config file.
 #
-# Not verified on a real systemd host yet (pending the e2e VM): the ExecStart
-# line is exercised by deploy/edge/edge_units_test.go, the sandboxing options
-# are standard systemd and have not been booted here.
+# Booted on Debian 13 (systemd 257) in a virtual machine, 2027-01-02: that boot
+# found the credential mode described at LoadCredential= below, which the server
+# now accepts; with that, this unit started and restarted after kill -9 there.
+# deploy/edge/edge_units_test.go runs the ExecStart line against the
+# built server and reads the credential laid out as systemd lays it out.
 
 [Unit]
 Description=Keyorix server
@@ -36,11 +38,14 @@ User=keyorix
 Group=keyorix
 WorkingDirectory=/var/lib/keyorix
 Environment=KEYORIX_CONFIG_PATH=/var/lib/keyorix/keyorix.yaml
-# The master passphrase comes from a systemd credential: a root-owned 0600 file
-# that systemd copies into a private, in-memory directory readable by the
-# service user only ($CREDENTIALS_DIRECTORY). It is not in argv's value, not in
-# the environment, and the server refuses a group- or world-readable file
-# (ADR-099).
+# The master passphrase comes from a systemd credential: systemd copies the
+# root-owned 0600 file into a private, in-memory directory ($CREDENTIALS_DIRECTORY)
+# and hands it to this non-root service as root-owned, mode 0440, group root,
+# readable by the service user through an ACL entry (the group bits are the ACL
+# mask). It is not in argv's value and not in the environment. The server refuses
+# a group- or world-readable passphrase file, except exactly this shape: root
+# owner, no group write or execute bit, nothing for others, directly inside a
+# root-owned $CREDENTIALS_DIRECTORY nobody else can write (ADR-099).
 LoadCredential=master-password:/etc/keyorix/master-password
 ExecStart=/usr/local/bin/keyorix-server --passphrase-file=${CREDENTIALS_DIRECTORY}/master-password
 

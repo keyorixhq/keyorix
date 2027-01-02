@@ -110,6 +110,8 @@ func TestDeprovisionSCIMUser_RestoreDoesNotHandBackPATs(t *testing.T) {
 	ctx := context.Background()
 
 	require.NoError(t, db.Create(&models.User{ID: 1, Username: "bob", IsActive: true, AccountState: AccountActive, ExternalID: "okta|bob"}).Error)
+	// The acting admin (2) is a live account: RestoreUser re-checks it in its transaction (ADR-139).
+	require.NoError(t, db.Create(&models.User{ID: 2, Username: "admin", IsActive: true, AccountState: AccountActive}).Error)
 	raw := patPrefix + "scim-restore-regression-token"
 	require.NoError(t, db.Create(&models.PersonalAccessToken{ID: 1, UserID: 1, Name: "ci", TokenHash: sha256Hex(raw)}).Error)
 

@@ -426,6 +426,10 @@ func (c *KeyorixCore) ApproveSecretAccessRequest(ctx context.Context, requestID,
 	// AUDIT-TX-3: the approval grants read access to a restricted secret, so it and
 	// its audit row commit together (fail closed).
 	if err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// ADR-139: the approver's liveness again, on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, approverID); err != nil {
+			return err
+		}
 		ok, uerr := tx.UpdateAccessRequest(ctx, req)
 		if storage.IsSecretNotFound(uerr) {
 			// The secret was deleted after the GetSecret above (CORE-ACTOR-RACE-1): the

@@ -67,6 +67,9 @@ func TestKeyorixCore_ShareSecretWithGroup(t *testing.T) {
 	mockStorage.On("IsProjectMember", ctx, uint(1), uint(0)).Return(true, nil)
 	// ShareSecretWithGroup verifies the group is scoped to the secret's project.
 	mockStorage.On("IsGroupProjectScoped", ctx, uint(2), uint(0)).Return(true, nil)
+	// ADR-139: the share's transaction locks the acting owner's row and refuses an
+	// inactive or missing account.
+	mockStorage.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, IsActive: true, AccountState: AccountActive}, nil)
 	mockStorage.On("CreateShareRecord", ctx, mock.AnythingOfType("*models.ShareRecord")).Return(shareRecord, nil)
 	mockStorage.On("LogAuditEvent", ctx, mock.AnythingOfType("*models.AuditEvent")).Return(nil)
 
@@ -330,6 +333,8 @@ func TestShareSecretWithGroup_DepartedOwnerDenied(t *testing.T) {
 		ms.On("IsProjectMember", ctx, uint(1), uint(5)).Return(true, nil)
 		// ShareSecretWithGroup also verifies the group is scoped to the secret's project.
 		ms.On("IsGroupProjectScoped", ctx, uint(2), uint(5)).Return(true, nil)
+		// ADR-139: the share's transaction re-checks the acting owner's account.
+		ms.On("GetUser", mock.Anything, uint(1)).Return(&models.User{ID: 1, IsActive: true, AccountState: AccountActive}, nil)
 		ms.On("CreateShareRecord", ctx, mock.AnythingOfType("*models.ShareRecord")).Return(shareRecord, nil)
 		ms.On("LogAuditEvent", ctx, mock.AnythingOfType("*models.AuditEvent")).Return(nil)
 

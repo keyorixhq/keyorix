@@ -36,7 +36,7 @@ func TestCompleteSetup_CurrentAndHistoryPasswordGetOneGenericRefusal(t *testing.
 		ms := new(MockStorage)
 		c := NewKeyorixCore(ms)
 		anyAudit(ms)
-		user := &models.User{ID: uid, Username: "dana", AccountState: AccountActive, PasswordHash: hash(currentPw)}
+		user := &models.User{ID: uid, Username: "dana", IsActive: true, AccountState: AccountActive, PasswordHash: hash(currentPw)}
 		ms.On("GetSetupTokenByHash", ctx, sha256Hex(raw)).Return(&models.SetupToken{
 			ID: 2, State: SetupTokenActive, Purpose: SetupPurposePasswordResetLink,
 			SubjectEmail: "dana@acme.io", SubjectUserID: &uid, ExpiresAt: c.now().Add(1e12),

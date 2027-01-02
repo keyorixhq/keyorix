@@ -151,6 +151,10 @@ func (c *KeyorixCore) AssignPermissionToRole(ctx context.Context, actorID, roleI
 		if err := requireNoAgentHoldsAdminWidening(ctx, tx, role, []*models.Permission{perm}); err != nil {
 			return err
 		}
+		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorIsMachine)); err != nil {
+			return err
+		}
 		if err := tx.AssignPermissionToRole(ctx, roleID, permissionID); err != nil {
 			if errors.Is(err, storage.ErrDuplicateRolePermission) {
 				// Still matches storage.ErrDuplicateRolePermission (the handler maps it
@@ -264,7 +268,7 @@ func (c *KeyorixCore) AssignRoleToGroup(ctx context.Context, actorID, groupID, r
 	// grant to one of this group's members — see withGroupMemberSoDLocks.
 	return c.storage.WithNamedLock(ctx, sodGrantLockKey("group", groupID), func(ctx context.Context) error {
 		write := func(ctx context.Context, fence txFence) error {
-			return c.grantGroupRoleAudited(ctx, fence, actorID, groupID, roleID, scope, nil)
+			return c.grantGroupRoleAudited(ctx, chainTxFences(fence, actorActiveFence(humanActorID(actorID, actorIsMachine))), actorID, groupID, roleID, scope, nil)
 		}
 		policies, adding, needed, err := c.groupGrantSoDContext(ctx, roleID)
 		if err != nil {
@@ -662,7 +666,7 @@ func (c *KeyorixCore) assignUserRole(ctx context.Context, first txFence, actorID
 		if err := c.requireNoSoDViolation(ctx, userID, roleID); err != nil {
 			return err
 		}
-		return c.grantUserRoleAudited(ctx, chainTxFences(first, sodUserGrantFence(userID, []uint{roleID}, Scope{})), actorID, userID, roleID, scope, nil, false)
+		return c.grantUserRoleAudited(ctx, chainTxFences(first, sodUserGrantFence(userID, []uint{roleID}, Scope{}), actorActiveFence(humanActorID(actorID, actorIsMachine))), actorID, userID, roleID, scope, nil, false)
 	})
 }
 
