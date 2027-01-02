@@ -180,3 +180,107 @@ func TestPostureCommand_WarnsOnRareAuditCheckpoints(t *testing.T) {
 		}
 	})
 }
+
+// #6529: settings with no upper bound, each past the point where the control
+// it tunes is effectively off.
+func TestPostureCommand_WarnsOnUnboundedSettings(t *testing.T) {
+	listener := func(name, body string) string {
+		return postureFixtureYAML + "server:\n  " + name + ":\n    enabled: true\n" + body
+	}
+	breakGlass := func(defaultTTL, maxTTL string) string {
+		return postureFixtureYAML + "break_glass:\n  enabled: true\n  emergency_role: project_developer\n  default_ttl: \"" + defaultTTL + "\"\n  max_ttl: \"" + maxTTL + "\"\n"
+	}
+	oidc := func(age int) string {
+		return postureFixtureYAML + fmt.Sprintf("oidc:\n  enabled: true\n  issuers:\n    - name: ci\n      issuer: \"https://ci.example.com\"\n      jwks_uri: \"https://ci.example.com/jwks\"\n      audiences: [\"keyorix\"]\n      max_token_age_seconds: %d\n", age)
+	}
+	stepUp := func(minutes int) string {
+		return postureFixtureYAML + fmt.Sprintf("classification:\n  restricted_requires_mfa_stepup: true\n  restricted_mfa_stepup_window_minutes: %d\n", minutes)
+	}
+	runPostureWarnCases(t, []postureWarnCase{
+		{
+			name:        "HTTP trusted_proxies trusts every address",
+			key:         "server.http.trusted_proxies",
+			past:        listener("http", "    trusted_proxies: [\"10.0.0.5/32\", \"0.0.0.0/0\"]\n"),
+			want:        "server.http.trusted_proxies contains 0.0.0.0/0, which matches every address: any client can forge X-Forwarded-For and bypass per-IP rate limits; list only the addresses of your proxies",
+			atThreshold: listener("http", "    trusted_proxies: [\"10.0.0.5/32\", \"10.0.0.0/8\"]\n"),
+		},
+		{
+			name:        "gRPC trusted_proxies trusts every IPv6 address",
+			key:         "server.grpc.trusted_proxies",
+			past:        listener("grpc", "    trusted_proxies: [\"::/0\"]\n"),
+			want:        "server.grpc.trusted_proxies contains ::/0, which matches every address: any client can forge X-Forwarded-For and bypass per-IP rate limits; list only the addresses of your proxies",
+			atThreshold: listener("grpc", "    trusted_proxies: [\"fd00::/8\"]\n"),
+		},
+		{
+			name:        "HTTP requests_per_second above 1000",
+			key:         "server.http.ratelimit",
+			past:        listener("http", "    ratelimit:\n      enabled: true\n      requests_per_second: 1001\n      burst: 100\n"),
+			want:        "server.http.ratelimit.requests_per_second is 1001, above 1000: rate limiting is effectively off; keep it near the built-in default (50)",
+			atThreshold: listener("http", "    ratelimit:\n      enabled: true\n      requests_per_second: 1000\n      burst: 1000\n"),
+		},
+		{
+			name:        "gRPC burst above 1000",
+			key:         "server.grpc.ratelimit",
+			past:        listener("grpc", "    ratelimit:\n      enabled: true\n      requests_per_second: 25\n      burst: 1001\n"),
+			want:        "server.grpc.ratelimit.burst is 1001, above 1000: rate limiting is effectively off; keep it near the built-in default (50)",
+			atThreshold: listener("grpc", "    ratelimit:\n      enabled: true\n      requests_per_second: 1000\n      burst: 1000\n"),
+		},
+		{
+			name:        "break_glass.max_ttl above 24h",
+			key:         "break_glass.max_ttl",
+			past:        breakGlass("4h", "25h"),
+			want:        "break_glass.max_ttl is 25h0m0s, longer than 24h0m0s: an emergency grant can stay active that long without re-approval; set it to 24h (the built-in default) or less",
+			atThreshold: breakGlass("4h", "24h"),
+		},
+		{
+			name: "break_glass.default_ttl above 24h",
+			key:  "break_glass.default_ttl",
+			past: breakGlass("25h", "48h"),
+			want: "break_glass.default_ttl is 25h0m0s, longer than 24h0m0s: an emergency grant with no requested duration stays active that long; set it to 4h (the built-in default)",
+			// The ceiling caps the default, so a long default under a 24h ceiling grants 24h.
+			atThreshold: breakGlass("100h", "24h"),
+		},
+		{
+			name:        "OIDC max_token_age_seconds above a day",
+			key:         "max_token_age_seconds",
+			past:        oidc(86401),
+			want:        "oidc.issuers[https://ci.example.com].max_token_age_seconds is 86401, above 86400: old federated tokens stay replayable that long; set it to 86400 (the built-in default) or less",
+			atThreshold: oidc(86400),
+		},
+		{
+			name:        "MFA step-up window above an hour",
+			key:         "restricted_mfa_stepup_window_minutes",
+			past:        stepUp(61),
+			want:        "classification.restricted_mfa_stepup_window_minutes is 61, above 60: one MFA check unlocks restricted secrets for that long; set it to 15 (the built-in default)",
+			atThreshold: stepUp(60),
+		},
+		{
+			name:        "setup token TTL above 7 days",
+			key:         "credential_delivery.setup_token_ttl",
+			past:        postureFixtureYAML + "credential_delivery:\n  setup_token_ttl: \"169h\"\n",
+			want:        "credential_delivery.setup_token_ttl is 169h0m0s, longer than 168h0m0s (7 days): a leaked setup link stays usable that long; set it to 24h (the built-in default)",
+			atThreshold: postureFixtureYAML + "credential_delivery:\n  setup_token_ttl: \"168h\"\n",
+		},
+		{
+			name:        "dynamic secret lease above 90 days",
+			key:         "dynamic_secrets.max_lease_ttl",
+			past:        postureFixtureYAML + "dynamic_secrets:\n  max_lease_ttl: \"2161h\"\n",
+			want:        "dynamic_secrets.max_lease_ttl is 2161h0m0s, longer than 2160h0m0s (90 days): a generated database credential can live that long; set it to 2160h (the built-in default) or less",
+			atThreshold: postureFixtureYAML + "dynamic_secrets:\n  max_lease_ttl: \"2160h\"\n",
+		},
+	})
+
+	// A feature that is switched off has no effect, whatever its values say.
+	t.Run("switched-off features print nothing", func(t *testing.T) {
+		off := postureFixtureYAML +
+			"server:\n  grpc:\n    enabled: false\n    trusted_proxies: [\"0.0.0.0/0\"]\n    ratelimit:\n      enabled: true\n      requests_per_second: 5000\n      burst: 5000\n" +
+			"break_glass:\n  enabled: false\n  max_ttl: \"8760h\"\n  default_ttl: \"8760h\"\n" +
+			"oidc:\n  enabled: false\n  issuers:\n    - name: ci\n      issuer: \"https://ci.example.com\"\n      max_token_age_seconds: 31536000\n" +
+			"classification:\n  restricted_requires_mfa_stepup: false\n  restricted_mfa_stepup_window_minutes: 100000\n"
+		for _, line := range postureWarnLines(t, off) {
+			for _, key := range []string{"trusted_proxies", "ratelimit", "break_glass", "max_token_age_seconds", "restricted_mfa_stepup_window_minutes"} {
+				assert.NotContains(t, line, key)
+			}
+		}
+	})
+}

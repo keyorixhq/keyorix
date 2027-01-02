@@ -55,6 +55,12 @@ func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
 		}, "HTTP listener binds 0.0.0.0", "bind 127.0.0.1 behind a reverse proxy"},
 		{"audit durability standard", func(c *config.Config) { c.Storage.Database.AuditDurability = string(config.AuditDurabilityStandard) }, "audit_durability is standard", "audit_durability: strict"},
 		{"rare audit checkpoints", func(c *config.Config) { c.AuditCheckpoints.Schedule = "720h" }, "audit_checkpoints.schedule is 720h0m0s", "set it to 24h"},
+		{"trusted_proxies trusts everyone", func(c *config.Config) {
+			c.Server.GRPC.Enabled = true
+			c.Server.GRPC.Host = "127.0.0.1"
+			c.Server.GRPC.TrustedProxies = []string{" 0.0.0.0/0 "}
+		}, "server.grpc.trusted_proxies contains 0.0.0.0/0", "list only the addresses of your proxies"},
+		{"long setup token", func(c *config.Config) { c.CredentialDelivery.SetupTokenTTL = "720h" }, "credential_delivery.setup_token_ttl is 720h0m0s", "set it to 24h"},
 		{"long access TTL", func(c *config.Config) { c.Session.AccessTTL = "72h" }, "session.access_ttl is 72h0m0s", "set it to 30m or 1h"},
 		{"long absolute TTL", func(c *config.Config) { c.Session.AbsoluteTTL = "720h" }, "session.absolute_ttl is 720h0m0s", "set it to 12h or 24h"},
 	} {

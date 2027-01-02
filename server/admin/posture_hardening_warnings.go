@@ -2,6 +2,7 @@ package admin
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,13 @@ const (
 	warnMinLockoutDuration = time.Minute
 
 	warnMaxCheckpointInterval = 24 * time.Hour
+
+	warnMaxRateLimit        = 1000
+	warnMaxBreakGlassTTL    = 24 * time.Hour
+	warnMaxOIDCTokenAgeSecs = 86400
+	warnMaxMFAStepUpMinutes = 60
+	warnMaxSetupTokenTTL    = 7 * 24 * time.Hour
+	warnMaxDynamicLeaseTTL  = 90 * 24 * time.Hour
 )
 
 // collectHardeningWarnings adds the settings an operator usually wants to
@@ -36,6 +44,9 @@ func collectHardeningWarnings(cfg *config.Config, report *postureReport) {
 	warnAuditDurabilityStandard(cfg, report)
 	warnRareAuditCheckpoints(cfg, report)
 	warnSessionTTLs(cfg, report)
+	warnListenerLimits(cfg, report)
+	warnBreakGlassTTLs(cfg, report)
+	warnLongLivedCredentials(cfg, report)
 }
 
 func warnPasswordPolicyFloor(cfg *config.Config, report *postureReport) {
@@ -152,5 +163,85 @@ func warnSessionTTLs(cfg *config.Config, report *postureReport) {
 	// deviation with the other weakened settings, so it is not repeated here.
 	if abs := cfg.Session.GetAbsoluteTTL(); abs > warnMaxAbsoluteTTL {
 		report.warn(fmt.Sprintf("session.absolute_ttl is %s, longer than %s: set it to 12h or 24h", abs, warnMaxAbsoluteTTL))
+	}
+}
+
+// warnListenerLimits reports, per enabled listener, a trusted_proxies entry that
+// trusts every peer and a rate limit too high to limit anything. An HTTP list
+// in proxy mode is not looked at: Load refuses a /0 entry there. A switched-off
+// limiter is the registry entry server.insecure_disable_api_ratelimit.
+func warnListenerLimits(cfg *config.Config, report *postureReport) {
+	for _, l := range []struct {
+		key                    string
+		inst                   config.ServerInstanceConfig
+		defaultRPS, defaultMax int
+	}{
+		{"http", cfg.Server.HTTP, config.DefaultHTTPRateLimitRequestsPerSecond, config.DefaultHTTPRateLimitBurst},
+		{"grpc", cfg.Server.GRPC, config.DefaultGRPCRateLimitRequestsPerSecond, config.DefaultGRPCRateLimitBurst},
+	} {
+		if !l.inst.Enabled {
+			continue
+		}
+		if l.key != "http" || cfg.Server.Certificates.Source != config.CertSourceProxy {
+			for _, entry := range l.inst.TrustedProxies {
+				if prefix, err := netip.ParsePrefix(strings.TrimSpace(entry)); err == nil && prefix.Bits() == 0 {
+					report.warn(fmt.Sprintf("server.%s.trusted_proxies contains %s, which matches every address: any client can forge X-Forwarded-For and bypass per-IP rate limits; list only the addresses of your proxies",
+						l.key, prefix))
+				}
+			}
+		}
+		if !l.inst.RateLimit.Enabled {
+			continue
+		}
+		if rps := l.inst.RateLimit.RequestsPerSecond; rps > warnMaxRateLimit {
+			report.warn(fmt.Sprintf("server.%s.ratelimit.requests_per_second is %d, above %d: rate limiting is effectively off; keep it near the built-in default (%d)",
+				l.key, rps, warnMaxRateLimit, l.defaultRPS))
+		}
+		if burst := l.inst.RateLimit.Burst; burst > warnMaxRateLimit {
+			report.warn(fmt.Sprintf("server.%s.ratelimit.burst is %d, above %d: rate limiting is effectively off; keep it near the built-in default (%d)",
+				l.key, burst, warnMaxRateLimit, l.defaultMax))
+		}
+	}
+}
+
+// warnBreakGlassTTLs reports an emergency grant that outlives a day. The
+// ceiling caps the default, so default_ttl is compared after that cap.
+func warnBreakGlassTTLs(cfg *config.Config, report *postureReport) {
+	if !cfg.BreakGlass.Enabled {
+		return
+	}
+	ceiling := cfg.BreakGlass.GetMaxTTL()
+	if ceiling > warnMaxBreakGlassTTL {
+		report.warn(fmt.Sprintf("break_glass.max_ttl is %s, longer than %s: an emergency grant can stay active that long without re-approval; set it to 24h (the built-in default) or less",
+			ceiling, warnMaxBreakGlassTTL))
+	}
+	if def := min(cfg.BreakGlass.GetDefaultTTL(), ceiling); def > warnMaxBreakGlassTTL {
+		report.warn(fmt.Sprintf("break_glass.default_ttl is %s, longer than %s: an emergency grant with no requested duration stays active that long; set it to 4h (the built-in default)",
+			def, warnMaxBreakGlassTTL))
+	}
+}
+
+// warnLongLivedCredentials reports lifetimes with no upper bound in the config
+// that are set past the point where the credential is effectively permanent.
+func warnLongLivedCredentials(cfg *config.Config, report *postureReport) {
+	if cfg.OIDC.Enabled {
+		for _, iss := range cfg.OIDC.Issuers {
+			if iss.MaxTokenAgeSeconds > warnMaxOIDCTokenAgeSecs {
+				report.warn(fmt.Sprintf("oidc.issuers[%s].max_token_age_seconds is %d, above %d: old federated tokens stay replayable that long; set it to %d (the built-in default) or less",
+					iss.Issuer, iss.MaxTokenAgeSeconds, warnMaxOIDCTokenAgeSecs, warnMaxOIDCTokenAgeSecs))
+			}
+		}
+	}
+	if c := cfg.Classification; c.RestrictedRequiresMFAStepUp && c.RestrictedMFAStepUpWindowMinutes > warnMaxMFAStepUpMinutes {
+		report.warn(fmt.Sprintf("classification.restricted_mfa_stepup_window_minutes is %d, above %d: one MFA check unlocks restricted secrets for that long; set it to 15 (the built-in default)",
+			c.RestrictedMFAStepUpWindowMinutes, warnMaxMFAStepUpMinutes))
+	}
+	if ttl := cfg.CredentialDelivery.GetSetupTokenTTL(); ttl > warnMaxSetupTokenTTL {
+		report.warn(fmt.Sprintf("credential_delivery.setup_token_ttl is %s, longer than %s (7 days): a leaked setup link stays usable that long; set it to 24h (the built-in default)",
+			ttl, warnMaxSetupTokenTTL))
+	}
+	if ttl := cfg.DynamicSecrets.GetMaxLeaseTTL(); ttl > warnMaxDynamicLeaseTTL {
+		report.warn(fmt.Sprintf("dynamic_secrets.max_lease_ttl is %s, longer than %s (90 days): a generated database credential can live that long; set it to 2160h (the built-in default) or less",
+			ttl, warnMaxDynamicLeaseTTL))
 	}
 }
