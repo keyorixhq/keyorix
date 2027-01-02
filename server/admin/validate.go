@@ -105,7 +105,7 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 		fmt.Println("\n" + line)
 	}
 
-	printSSOProbeFindings(cfg)
+	idpErr := printSSOProbeFindings(cfg)
 
 	if recs := validateRecommendations(result); len(recs) > 0 {
 		fmt.Println("\nRecommendations:")
@@ -114,7 +114,7 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 		}
 	}
 
-	return nil
+	return idpErr
 }
 
 // reportSchemaEpochCheck runs the schema epoch and compatibility-floor check the
