@@ -30,6 +30,11 @@ var validateCmd = &cobra.Command{
 
 This performs the same validation that runs on server startup.
 
+--decrypt-secrets also decrypts every stored secret version with the current
+key and lists the ones that fail by id, never a value. It writes nothing. It
+needs the master passphrase (--passphrase-fd/-file/-stdin or
+KEYORIX_MASTER_PASSWORD).
+
 Exit codes: 0 on success, 1 on any failure (see the printed error message).`,
 	RunE: runAdminValidate,
 }
@@ -99,6 +104,13 @@ func runAdminValidate(cmd *cobra.Command, args []string) error { // NOSONAR -- c
 	fmt.Print(schemaReport)
 	if schemaErr != nil {
 		return schemaErr
+	}
+	if validateDecryptSecrets {
+		decryptReport, decryptErr := decryptSecretsCheck(cfg)
+		fmt.Print(decryptReport)
+		if decryptErr != nil {
+			return decryptErr
+		}
 	}
 
 	if line := auditAnchorPublicationLine(cfg); line != "" {
