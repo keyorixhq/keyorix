@@ -241,8 +241,12 @@ encryption path that writes undecryptable data, a key-handling bug.
   is issued: (1) the issuing tool refuses a licence whose `not_after` is later than its
   key's validity end; (2) the release key gate refuses to build when a purpose has no key
   valid for the whole support period of the line being built; (3) a release built within a
-  fixed margin of a key's end must embed the successor key. None of the three is built yet;
-  until they are, the custodian checks them by hand at issuance and at release.
+  fixed margin of a key's end must embed the successor key. Rule (1) is built
+  (`licenseverify.CheckIssuePolicyForKey`, applied by `licenseverify.IssueChecked`, used by
+  `airgapkit license-issue`, which reads the key's line from `--key-file` or `--key-line`;
+  a waiver `--no-key-end-check` exists for proof and test tokens only,
+  [trust-key-custody.md](trust-key-custody.md#validity-end-per-key)). Rules (2) and (3) are
+  not built; until they are, the custodian checks them by hand at release.
 
 **Consequences for the plan, when keys exist:**
 

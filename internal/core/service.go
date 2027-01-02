@@ -34,6 +34,13 @@ import (
 //   - catalog.go       — Project / environment passthrough
 type KeyorixCore struct {
 	storage storage.Storage
+	// replicaIdentity is this process's entry in the replica registry (#6330); nil
+	// = no registry (tests, offline tools), and the audit purge's older-replica
+	// check is skipped. replicaStartedAt is the DB-clock instant of the first
+	// heartbeat, kept so later heartbeats do not move started_at.
+	replicaIdentity  *ReplicaIdentity
+	replicaMu        sync.Mutex
+	replicaStartedAt time.Time
 	// httpClient is used for outbound webhook/Slack POSTs (alert escalation).
 	// nil = a fresh &http.Client{Timeout: 10s} per call. Overridable in tests to
 	// inject a custom transport so no TCP port binding is needed.

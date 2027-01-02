@@ -27,6 +27,17 @@ func createSchedulerLockLeases(db *gorm.DB, schedulerLockLeaseExists bool) error
 	return nil
 }
 
+// createServerReplicas is one of migrateDatabase's ordered steps (factory.go):
+// the replica registry table (schema epoch 22, #6330). Additive, so it runs on
+// every start (AutoMigrate leaves an existing table alone) and needs no
+// existence flag.
+func createServerReplicas(db *gorm.DB) error {
+	if err := db.AutoMigrate(&models.ServerReplica{}); err != nil {
+		return fmt.Errorf("failed to migrate server_replicas table: %w", err)
+	}
+	return nil
+}
+
 // createUnmigratedFeatureTables is one of migrateDatabase's ordered steps (factory.go).
 func createUnmigratedFeatureTables(db *gorm.DB, secretTemplateExists, alertEscalationExists, secretVersionCommentExists, mfaStepupTokenExists, hygieneTrendExists, compliancePostureExists bool) error {
 	// Seven models with live, wired handler code (alert_escalation.go,

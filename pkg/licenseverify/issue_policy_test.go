@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/keyorixhq/keyorix/pkg/trust"
 )
 
 // TestMaxGraceIsNinetyDays pins the cap the config validation and the CLI flag text name.
@@ -51,17 +53,18 @@ func TestCheckIssuePolicy(t *testing.T) {
 
 // TestIssueChecked applies the policy before signing: a refused licence yields no token.
 func TestIssueChecked(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(nil)
+	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Unix(1_800_000_000, 0).UTC()
+	key := trust.KeyInfo{Purpose: trust.PurposeLicense, KeyID: "k", PublicKey: pub, ValidUntil: now.AddDate(1, 0, 0).Truncate(24 * time.Hour)}
 	lic := License{Licensee: "ACME", KeyID: "k", Features: []string{FeatureAirgapUpdates}, IssuedAt: now, NotAfter: now.Add(time.Hour)}
-	if tok, err := IssueChecked(lic, priv); err == nil || tok != "" {
+	if tok, err := IssueChecked(lic, key, priv, now); err == nil || tok != "" {
 		t.Fatalf("unbound feature licence: token %q, err %v; want a refusal and no token", tok, err)
 	}
 	lic.DeploymentID = "dep-1"
-	if tok, err := IssueChecked(lic, priv); err != nil || tok == "" {
+	if tok, err := IssueChecked(lic, key, priv, now); err != nil || tok == "" {
 		t.Fatalf("bound licence: token %q, err %v", tok, err)
 	}
 }

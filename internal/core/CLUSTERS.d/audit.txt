@@ -6,3 +6,4 @@ config_change_audit.go
 crypto_inventory_audit.go
 export_audit.go
 retention_clock.go
+replica_registry.go

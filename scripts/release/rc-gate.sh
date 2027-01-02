@@ -86,7 +86,8 @@
 #
 # Environment: RC_GATE_PG_DSN_DIR, RC_GATE_PLATFORM (default: this host, e.g. linux_amd64; a value
 # that differs from the host counts as a hook),
-# RC_GATE_VERIFY_ARGS (extra verify-release.sh arguments, e.g. "--skip-images --skip-charts"),
+# RC_GATE_VERIFY_ARGS (extra verify-release.sh arguments, e.g. "--skip-images --skip-charts"; the gate
+# always passes --require-bundle itself for a candidate after v0.97.0, whatever this holds),
 # RC_GATE_REPO (default keyorixhq/keyorix), GITHUB_TOKEN (API rate limit only), RC_GATE_CURL_TIMEOUT
 # (seconds per download). Test hooks used by rc-gate-selftest.sh: RC_GATE_ASSET_BASE (a directory
 # laid out <base>/<tag>/<asset>, or an https base URL), RC_GATE_RELEASES_JSON, RC_GATE_VERIFY_SCRIPT,
@@ -267,11 +268,17 @@ check_sum() {
 }
 
 download_candidate() { # -> 0 when every asset named in checksums.txt, plus the signature files, is present
-  local dir=$OUT/$CAND n bad=0 count=0
+  local dir=$OUT/$CAND n bad=0 count=0 extra=0
   fetch_asset "$CAND" checksums.txt "$dir" || { DL_ERR="checksums.txt of $CAND not available from $ASSET_BASE (is the tag released?)"; return 1; }
   for n in checksums.txt.sig checksums.txt.pem; do
     fetch_asset "$CAND" "$n" "$dir" || { DL_ERR="$n of $CAND not available"; return 1; }
   done
+  # the Sigstore bundle is written after checksums.txt, so checksums.txt does not list it; verify-release.sh
+  # --require-bundle reads it from this directory. A missing bundle is not a download error: the verify-release
+  # leg FAILs on it (release.signature.bundle) and names it
+  if candidate_needs_bundle "$CAND"; then
+    if fetch_asset "$CAND" checksums.txt.sigstore.json "$dir"; then extra=1; else log "  $CAND has no checksums.txt.sigstore.json: verify-release.sh --require-bundle will FAIL on it"; fi
+  fi
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     count=$((count + 1))
@@ -279,7 +286,7 @@ download_candidate() { # -> 0 when every asset named in checksums.txt, plus the 
   done <<EOF
 $(awk '{ print $2 }' "$dir/checksums.txt")
 EOF
-  [ "$bad" = 0 ] && DL_N=$((count + 3)) # the listed files, checksums.txt, .sig and .pem
+  [ "$bad" = 0 ] && DL_N=$((count + 3 + extra)) # the listed files, checksums.txt, .sig, .pem and (after v0.97.0) the bundle
 }
 
 download_previous() {
@@ -542,11 +549,25 @@ airgap_leg() {
 }
 
 # ---------------------------------------------------------------------- drills
+# candidate_needs_bundle TAG: true unless TAG is known to be v0.97.0 or lower (semver order, so
+# v0.97.0-rc.1 is lower and v0.98.0-rc.1 is higher). Every release after v0.97.0 publishes
+# checksums.txt.sigstore.json, so the gate demands it; a tag that cannot be parsed demands it too.
+candidate_needs_bundle() {
+  local core
+  [[ $1 =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-.][0-9A-Za-z.-]+)?$ ]] || return 0
+  core=${BASH_REMATCH[1]}
+  [ "$core" = 0.97.0 ] && [ "${BASH_REMATCH[2]:0:1}" = . ] && return 0
+  semver_lt 0.97.0 "$core"
+}
+
 run_verify() {
   local rc=0 out=$OUT/verify-release.txt ids n args=()
+  # the bundle check is part of the gate: without it a candidate with no Sigstore bundle would pass.
+  # RC_GATE_VERIFY_ARGS is added after it and is a test hook: a sign-off never uses it.
+  if candidate_needs_bundle "$CAND"; then args=(--require-bundle); fi
   # shellcheck disable=SC2206 # deliberate word splitting of the operator's argument string
-  [ -n "${RC_GATE_VERIFY_ARGS:-}" ] && args=($RC_GATE_VERIFY_ARGS)
-  log "==> verify-release.sh $CAND (assets: $OUT/$CAND)"
+  [ -n "${RC_GATE_VERIFY_ARGS:-}" ] && args+=($RC_GATE_VERIFY_ARGS)
+  log "==> verify-release.sh $CAND (assets: $OUT/$CAND)${args[*]:+ with ${args[*]}}"
   bash "$VERIFY" --repo "$REPO" --assets-dir "$OUT/$CAND" ${args[@]+"${args[@]}"} "$CAND" >"$out" 2>"$OUT/verify-release.err" || rc=$?
   # verify-release.sh checks its own private copy of checksums.txt; the digest recorded in the result is
   # of the file as downloaded. If the file changed while it ran, the result would name a manifest that

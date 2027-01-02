@@ -1,0 +1,3 @@
+# Keyorix release trust anchor (license tokens): PUBLIC key only, safe to publish.
+# The private half never enters this repository or CI (docs/operations/trust-key-custody.md).
+license-2026=pgPxFeI9Gl6miay4hsJ8Oq4AHfdP+F+yqeYEyVAs/aY=@2030-12-31
