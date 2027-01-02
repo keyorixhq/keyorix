@@ -350,6 +350,10 @@ func (c *KeyorixCore) UpdateRole(ctx context.Context, actorID uint, role *models
 		if err := requireNoAgentHoldsAdminWideningIDs(ctx, tx, stored, add); err != nil {
 			return err
 		}
+		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, actorID); err != nil {
+			return err
+		}
 		// keepScope: role.AssignableScope is "", so the UPDATE leaves the stored
 		// scope alone, including a narrowing committed since commit 1.
 		if updated, finalPermissions, err = c.updateRoleTx(ctx, tx, role, remove, add); err != nil {

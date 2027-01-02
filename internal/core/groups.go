@@ -281,6 +281,11 @@ func (c *KeyorixCore) RestoreGroup(ctx context.Context, actorID, id uint) (*mode
 			if err := requireGlobalAdminToReinstateAdminRolesOn(ctx, tx, actorID, txRoleIDs, "group"); err != nil {
 				return err
 			}
+			// ADR-139: the restore reinstates the group's grants; the actor's liveness
+			// again, on its locked row (actorActiveFence).
+			if err := requireActorActiveInTx(ctx, tx, actorID); err != nil {
+				return err
+			}
 			if err := tx.RestoreGroup(ctx, id); err != nil {
 				return err
 			}
@@ -469,6 +474,10 @@ func (c *KeyorixCore) AddUserToGroup(ctx context.Context, actorID uint, actorIsM
 				if err := requireGroupJoinNoSoDViolationOn(ctx, tx, userID, grants); err != nil {
 					return err
 				}
+			}
+			// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+			if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorIsMachine)); err != nil {
+				return err
 			}
 			if err := addUserToGroupIfAbsentOn(ctx, tx, userID, groupID, projectID); err != nil {
 				return err

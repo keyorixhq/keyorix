@@ -293,6 +293,10 @@ func (c *KeyorixCore) IssueMachineToken(ctx context.Context, projectID, machineI
 			if ierr := c.requireLiveMachineIssuerInTx(ctx, tx, created); ierr != nil {
 				return ierr
 			}
+			// ADR-139: the human issuer's liveness again, on its locked row (actorActiveFence).
+			if aerr := requireActorActiveInTx(ctx, tx, actorID); aerr != nil {
+				return aerr
+			}
 			c.logMachineTokenEventOn(ctx, tgt, "machine_identity.token_issued", m, actorID, created.ExpiresAt)
 			return nil
 		}); err != nil {
@@ -347,6 +351,10 @@ func (c *KeyorixCore) rotateMachineToken(ctx context.Context, projectID uint, m 
 		}
 		if ierr := c.requireLiveMachineIssuerInTx(ctx, tx, created); ierr != nil {
 			return ierr
+		}
+		// ADR-139: the human issuer's liveness again, on its locked row (actorActiveFence).
+		if aerr := requireActorActiveInTx(ctx, tx, actorID); aerr != nil {
+			return aerr
 		}
 		c.logMachineTokenEventOn(ctx, tgt, "machine_identity.token_rotated", m, actorID, created.ExpiresAt)
 		return nil
@@ -876,6 +884,10 @@ func (c *KeyorixCore) AssignMachineRole(ctx context.Context, machineID, roleID u
 			// #5811: the agent admin-tier check again, under the role row lock a
 			// widening role edit also takes.
 			if err := requireAgentRoleNotAdministrativeOn(ctx, tx, m, roleID); err != nil {
+				return err
+			}
+			// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+			if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorIsMachine)); err != nil {
 				return err
 			}
 			if err := tx.AssignMachineRole(ctx, machineID, roleID, scope); err != nil {

@@ -627,7 +627,7 @@ func (c *KeyorixCore) completeInvitationAccept(ctx context.Context, tok *models.
 		Email:       inv.Email,
 		DisplayName: displayName,
 		Password:    newPassword,
-	}, &noActor)
+	}, &noActor, 0)
 	if errors.Is(err, ErrMutationAuditUnavailable) {
 		return nil, fmt.Errorf("%w: %w", ErrSetupPostVerdict, err)
 	}

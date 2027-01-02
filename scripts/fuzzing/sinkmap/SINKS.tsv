@@ -191,16 +191,16 @@ template-regexp	internal/clockcheck/clockcheck.go	33	internal/clockcheck.Floor	y
 crypto-compare	internal/config/config.go	246	internal/config.(Config).secretEnvNames	yes	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 fs-path	internal/config/config.go	392	internal/config.ResolvedPath	yes	yes	yes	filepath.Join with variable component
 fs-path	internal/config/config.go	617	internal/config.resolveConfigRelativePath	yes	yes	yes	filepath.Join with variable component
-fs-path	internal/config/config.go	719	internal/config.Save	yes	yes	yes	filepath.Join with variable component
+fs-path	internal/config/config.go	720	internal/config.Save	yes	yes	yes	filepath.Join with variable component
 template-regexp	internal/config/config_certificates.go	358	internal/config.validateACME	yes	yes	no	.Parse with variable argument (likely template parse)
 crypto-compare	internal/config/config_certificates.go	363	internal/config.validateACME	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 template-regexp	internal/config/config_certificates_acme.go	47	internal/config.(ACMECertConfig).ACMEDirectoryHost	yes	yes	no	.Parse with variable argument (likely template parse)
 crypto-compare	internal/config/config_policies.go	70	internal/config.(PasswordPolicyConfig).Resolve	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/config/config_secrets.go	94	internal/config.applySecretsLimits	yes	no	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	internal/config/config_server.go	269	internal/config.(ServerInstanceConfig).ResolveMetricsToken	yes	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	internal/config/config_server.go	269	internal/config.(ServerInstanceConfig).ResolveMetricsToken	yes	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/config/config_server.go	271	internal/config.(ServerInstanceConfig).ResolveMetricsToken	yes	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-template-regexp	internal/config/config_server.go	454	internal/config.validateAllowedOrigins	yes	no	yes	.Parse with variable argument (likely template parse)
+crypto-compare	internal/config/config_server.go	271	internal/config.(ServerInstanceConfig).ResolveMetricsToken	yes	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	internal/config/config_server.go	273	internal/config.(ServerInstanceConfig).ResolveMetricsToken	yes	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+template-regexp	internal/config/config_server.go	456	internal/config.validateAllowedOrigins	yes	no	yes	.Parse with variable argument (likely template parse)
 template-regexp	internal/config/config_webauthn.go	50	internal/config.validateWebAuthnRP	yes	no	no	.Parse with variable argument (likely template parse)
 sql	internal/config/database_pooler.go	169	internal/config.BeginPinnedLockTx	yes	yes	no	.ExecContext with non-literal query string
 fs-path	internal/config/database_tls.go	49	internal/config.resolveConfigRelativeFile	yes	yes	yes	filepath.Join with variable component
@@ -473,8 +473,8 @@ crypto-compare	internal/core/service.go	1320	internal/core.(KeyorixCore).ListAct
 crypto-compare	internal/core/session_eviction.go	174	internal/core.(KeyorixCore).evictUserTokenCache	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/core/session_purge_tx.go	85	internal/core.(KeyorixCore).finishSessionPurge	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/core/session_purge_tx.go	86	internal/core.(KeyorixCore).finishSessionPurge	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	internal/core/setup_consume.go	237	internal/core.(KeyorixCore).completePasswordSetup	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	internal/core/setup_consume.go	336	internal/core.(KeyorixCore).completePasswordSetup	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	internal/core/setup_consume.go	238	internal/core.(KeyorixCore).completePasswordSetup	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	internal/core/setup_consume.go	337	internal/core.(KeyorixCore).completePasswordSetup	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/core/setup_token.go	254	internal/core.(KeyorixCore).inspectActiveSetupToken	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/core/setup_token.go	258	internal/core.(KeyorixCore).inspectActiveSetupToken	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/core/share_authz.go	395	internal/core.(ShareElevationRecorder).add	yes	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
@@ -485,10 +485,10 @@ crypto-compare	internal/core/sharing_query.go	110	internal/core.(KeyorixCore).Li
 crypto-compare	internal/core/sharing_query.go	137	internal/core.(KeyorixCore).ListSecretSharesWithPermissionCheck	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/core/sharing_query.go	350	internal/core.(KeyorixCore).CheckSharePermission	yes	no	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/core/sharing_validation.go	10	internal/core.(KeyorixCore).validateShareSecretRequest	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-deserialize	internal/core/sso.go	1676	internal/core.extractTokenStringList	yes	yes	no	json.Unmarshal (target type unresolved)
-deserialize	internal/core/sso.go	1685	internal/core.extractTokenStringList	yes	yes	no	json.Unmarshal (target type unresolved)
-deserialize	internal/core/sso.go	1689	internal/core.extractTokenStringList	yes	yes	no	json.Unmarshal (target type unresolved)
-deserialize	internal/core/sso.go	1699	internal/core.extractTokenStringList	yes	yes	no	json.Unmarshal (target type unresolved)
+deserialize	internal/core/sso.go	1758	internal/core.extractTokenStringList	yes	yes	no	json.Unmarshal (target type unresolved)
+deserialize	internal/core/sso.go	1767	internal/core.extractTokenStringList	yes	yes	no	json.Unmarshal (target type unresolved)
+deserialize	internal/core/sso.go	1771	internal/core.extractTokenStringList	yes	yes	no	json.Unmarshal (target type unresolved)
+deserialize	internal/core/sso.go	1781	internal/core.extractTokenStringList	yes	yes	no	json.Unmarshal (target type unresolved)
 crypto-compare	internal/core/storage/readpath_prefetch.go	139	internal/core/storage.(ReadPathPrefetch).TakeScheduleVersion	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/core/storage/readpath_prefetch.go	171	internal/core/storage.(ReadPathPrefetch).TakeNodeStamp	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/core/storage/storagetest/mock_dynamic.go	20	internal/core/storage/storagetest.(MockStorage).GetDynamicSecretConfig	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
@@ -751,7 +751,7 @@ deserialize	internal/fuzzutil/errlogcheck/errlogcheck.go	112	internal/fuzzutil/e
 net-out	internal/fuzzutil/guard.go	137	internal/fuzzutil.(runnerCore).stop	yes	yes	yes	.Do (likely http.Client.Do; receiver type unresolved)
 fs-path	internal/fuzzutil/hostile/run.go	128	internal/fuzzutil/hostile.fdCount	yes	yes	yes	os.ReadDir (filesystem path)
 net-out	internal/fuzzutil/hostile/server.go	87	internal/fuzzutil/hostile.bombBytes	yes	yes	yes	.Do (likely http.Client.Do; receiver type unresolved)
-net-out	internal/fuzzutil/hostile/server.go	763	internal/fuzzutil/hostile.(Harness).Close	yes	yes	yes	.Do (likely http.Client.Do; receiver type unresolved)
+net-out	internal/fuzzutil/hostile/server.go	765	internal/fuzzutil/hostile.(Harness).Close	yes	yes	yes	.Do (likely http.Client.Do; receiver type unresolved)
 sql	internal/fuzzutil/mealy/lstar.go	68	internal/fuzzutil/mealy.(learner).row	yes	yes	yes	.Query with non-literal query string
 sql	internal/fuzzutil/mealy/lstar.go	128	internal/fuzzutil/mealy.(learner).hypothesis	yes	no	no	.Query with non-literal query string
 sql	internal/fuzzutil/mealy/lstar.go	151	internal/fuzzutil/mealy.(learner).refine	yes	no	no	.Query with non-literal query string
@@ -983,7 +983,7 @@ net-out	internal/solewriter/solewriter.go	452	internal/solewriter.(Guard).Close	
 fs-path	internal/startup/validation.go	541	internal/startup.describeMountedInputMismatch	yes	no	no	os.Lstat (filesystem path)
 fs-path	internal/startup/validation.go	680	internal/startup.resolveKeyPath	yes	no	no	filepath.Join with variable component
 fs-path	internal/statemap/classify.go	196	internal/statemap.buildFuncIndex	yes	yes	yes	filepath.Join with variable component
-fs-path	internal/statemap/overrides.go	28	internal/statemap.LoadOverrides	yes	yes	no	os.ReadFile (filesystem path)
+fs-path	internal/statemap/overrides.go	29	internal/statemap.LoadOverrides	yes	yes	no	os.ReadFile (filesystem path)
 fs-path	internal/statemap/statemap.go	103	internal/statemap.RESTRoutes	yes	yes	no	filepath.Join with variable component
 fs-path	internal/statemap/statemap.go	293	internal/statemap.GRPCMethods	yes	yes	no	filepath.Join with variable component
 fs-path	internal/statemap/statemap.go	294	internal/statemap.GRPCMethods	yes	yes	no	os.ReadFile (filesystem path)
@@ -1034,6 +1034,7 @@ sql	internal/storage/factory_sqlite_migration_lock.go	134	internal/storage.(sqli
 sql	internal/storage/factory_sqlite_migration_lock.go	138	internal/storage.(sqliteExclusiveTxConn).QueryRowContext	yes	yes	yes	.QueryRowContext with non-literal query string
 fs-path	internal/storage/factory_sqlite_wal_sync.go	128	internal/storage.fsyncFile	yes	no	no	os.Open (filesystem path)
 net-out	internal/storage/factory_sqlite_wal_sync.go	181	internal/storage.(sqliteWALSyncer).stop	yes	yes	yes	.Do (likely http.Client.Do; receiver type unresolved)
+fs-path	internal/storage/fdatasyncprobe/probe_linux.go	34	internal/storage/fdatasyncprobe.Probe	yes	no	no	os.Remove (filesystem path)
 sql	internal/storage/migrate_access.go	98	internal/storage.widenAccessRequestApprovals	yes	no	no	.Exec with non-literal query string
 sql	internal/storage/migrate_access.go	101	internal/storage.widenAccessRequestApprovals	yes	no	no	.Exec with non-literal query string
 sql	internal/storage/migrate_legacy_service_accounts.go	91	internal/storage.dropLegacyServiceAccountTables	yes	no	no	.Exec with non-literal query string
@@ -1149,7 +1150,7 @@ crypto-compare	internal/storage/store/local_purge_secret_refs.go	102	internal/st
 crypto-compare	internal/storage/store/local_secret_dependencies.go	91	internal/storage/store.(LocalStorage).CreateSecretDependencyExclusive	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/storage/store/local_secret_dependencies.go	91	internal/storage/store.(LocalStorage).CreateSecretDependencyExclusive	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/storage/store/local_secret_schedule_and_version.go	105	internal/storage/store.scheduleAndVersionsFromRow	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	internal/storage/store/local_secret_version_prune.go	47	internal/storage/store.(LocalStorage).PruneSecretVersions	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	internal/storage/store/local_secret_version_prune.go	57	internal/storage/store.(LocalStorage).PruneSecretVersions	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/storage/store/local_secrets.go	1444	internal/storage/store.(LocalStorage).ListSecrets	yes	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/storage/store/local_secrets.go	1865	internal/storage/store.latestUTC	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
 crypto-compare	internal/storage/store/local_session_auth_liveness.go	93	internal/storage/store.readSessionAuthLiveness	yes	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
@@ -1196,14 +1197,12 @@ sql	internal/testutil/fuzzworld/fuzzworld.go	214	internal/testutil/fuzzworld.(Wo
 sql	internal/testutil/fuzzworld/fuzzworld.go	225	internal/testutil/fuzzworld.(World).pgDeleteAll	yes	yes	yes	.Exec with non-literal query string
 sql	internal/testutil/fuzzworld/fuzzworld.go	234	internal/testutil/fuzzworld.(World).pgTruncate	yes	yes	yes	.Exec with non-literal query string
 sql	internal/testutil/fuzzworld/janitor.go	85	internal/testutil/fuzzworld.JanitorSchemas	yes	no	no	.Exec with non-literal query string
-sql	internal/testutil/fuzzworld/pgsnapshot.go	118	internal/testutil/fuzzworld.SnapshotPostgres	yes	no	no	.Exec with non-literal query string
-sql	internal/testutil/fuzzworld/pgsnapshot.go	121	internal/testutil/fuzzworld.SnapshotPostgres	yes	no	no	.Exec with non-literal query string
-sql	internal/testutil/fuzzworld/pgsnapshot.go	124	internal/testutil/fuzzworld.SnapshotPostgres	yes	no	no	.Exec with non-literal query string
-crypto-compare	internal/testutil/fuzzworld/pgsnapshot.go	192	internal/testutil/fuzzworld.(PGSnapshot).Restore	yes	no	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	internal/testutil/fuzzworld/pgsnapshot.go	200	internal/testutil/fuzzworld.(PGSnapshot).Restore	yes	no	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-crypto-compare	internal/testutil/fuzzworld/pgsnapshot.go	205	internal/testutil/fuzzworld.(PGSnapshot).Restore	yes	no	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-sql	internal/testutil/fuzzworld/pgsnapshot.go	218	internal/testutil/fuzzworld.(PGSnapshot).Restore	yes	no	no	.Exec with non-literal query string
-sql	internal/testutil/fuzzworld/pgsnapshot.go	245	internal/testutil/fuzzworld.(PGSnapshot).restoreSequences	yes	no	no	.Exec with non-literal query string
+sql	internal/testutil/fuzzworld/pgsnapshot.go	125	internal/testutil/fuzzworld.SnapshotPostgres	yes	no	no	.Exec with non-literal query string
+crypto-compare	internal/testutil/fuzzworld/pgsnapshot.go	193	internal/testutil/fuzzworld.(PGSnapshot).Restore	yes	no	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	internal/testutil/fuzzworld/pgsnapshot.go	201	internal/testutil/fuzzworld.(PGSnapshot).Restore	yes	no	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+crypto-compare	internal/testutil/fuzzworld/pgsnapshot.go	206	internal/testutil/fuzzworld.(PGSnapshot).Restore	yes	no	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+sql	internal/testutil/fuzzworld/pgsnapshot.go	219	internal/testutil/fuzzworld.(PGSnapshot).Restore	yes	no	no	.Exec with non-literal query string
+sql	internal/testutil/fuzzworld/pgsnapshot.go	246	internal/testutil/fuzzworld.(PGSnapshot).restoreSequences	yes	no	no	.Exec with non-literal query string
 sql	internal/testutil/pgcanary/pgcanary.go	242	internal/testutil/pgcanary.baseDSN	yes	yes	yes	.Exec with non-literal query string
 sql	internal/testutil/pgcanary/pgcanary.go	328	internal/testutil/pgcanary.(World).Snapshot	yes	yes	no	.Exec with non-literal query string
 sql	internal/testutil/pgcanary/pgcanary.go	395	internal/testutil/pgcanary.(World).Reset	yes	yes	yes	.Exec with non-literal query string
@@ -1341,15 +1340,15 @@ crypto-compare	scripts/ci/depadvisories/main.go	115	scripts/ci/depadvisories.mai
 fs-path	scripts/ci/depadvisories/main.go	170	scripts/ci/depadvisories.run	no	yes	yes	filepath.Join with variable component
 fs-path	scripts/ci/depadvisories/main.go	395	scripts/ci/depadvisories.directDeps	no	yes	yes	os.ReadFile (filesystem path)
 template-regexp	scripts/ci/depadvisories/main.go	399	scripts/ci/depadvisories.directDeps	no	yes	yes	.Parse with variable argument (likely template parse)
-deserialize	scripts/ci/depadvisories/main.go	685	scripts/ci/depadvisories.repoFor	no	yes	yes	json.Unmarshal (target type unresolved)
-net-out	scripts/ci/depadvisories/main.go	718	scripts/ci/depadvisories.get	no	yes	yes	http.NewRequest with variable URL
-crypto-compare	scripts/ci/depadvisories/main.go	725	scripts/ci/depadvisories.get	no	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-net-out	scripts/ci/depadvisories/main.go	729	scripts/ci/depadvisories.get	no	yes	yes	.Do (likely http.Client.Do; receiver type unresolved)
-deserialize	scripts/ci/depadvisories/main.go	779	scripts/ci/depadvisories.fetchAdvisories	no	yes	yes	json.Unmarshal (target type unresolved)
-fs-path	scripts/ci/depadvisories/main.go	801	scripts/ci/depadvisories.readExceptions	no	yes	yes	os.ReadDir (filesystem path)
-fs-path	scripts/ci/depadvisories/main.go	814	scripts/ci/depadvisories.readExceptions	no	yes	yes	filepath.Join with variable component
-fs-path	scripts/ci/depadvisories/main.go	818	scripts/ci/depadvisories.readExceptions	no	yes	yes	os.Open (filesystem path)
-template-regexp	scripts/ci/depadvisories/main.go	852	scripts/ci/depadvisories.readExceptions	no	yes	yes	.Parse with variable argument (likely template parse)
+deserialize	scripts/ci/depadvisories/main.go	689	scripts/ci/depadvisories.repoFor	no	yes	yes	json.Unmarshal (target type unresolved)
+net-out	scripts/ci/depadvisories/main.go	747	scripts/ci/depadvisories.get	no	yes	yes	http.NewRequest with variable URL
+crypto-compare	scripts/ci/depadvisories/main.go	754	scripts/ci/depadvisories.get	no	yes	yes	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+net-out	scripts/ci/depadvisories/main.go	758	scripts/ci/depadvisories.get	no	yes	yes	.Do (likely http.Client.Do; receiver type unresolved)
+deserialize	scripts/ci/depadvisories/main.go	808	scripts/ci/depadvisories.fetchAdvisories	no	yes	yes	json.Unmarshal (target type unresolved)
+fs-path	scripts/ci/depadvisories/main.go	830	scripts/ci/depadvisories.readExceptions	no	yes	yes	os.ReadDir (filesystem path)
+fs-path	scripts/ci/depadvisories/main.go	843	scripts/ci/depadvisories.readExceptions	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/ci/depadvisories/main.go	847	scripts/ci/depadvisories.readExceptions	no	yes	yes	os.Open (filesystem path)
+template-regexp	scripts/ci/depadvisories/main.go	881	scripts/ci/depadvisories.readExceptions	no	yes	yes	.Parse with variable argument (likely template parse)
 exec	scripts/ci/fuzzplan/main.go	146	scripts/ci/fuzzplan.testFiles	no	no	no	exec.Command (process exec)
 deserialize	scripts/ci/fuzzplan/main.go	156	scripts/ci/fuzzplan.testFiles	no	no	no	json.Unmarshal (target type unresolved)
 fs-path	scripts/ci/fuzzplan/main.go	161	scripts/ci/fuzzplan.testFiles	no	no	no	filepath.Join with variable component
@@ -1549,21 +1548,25 @@ fs-path	scripts/e2e/sdkdiff/seed.go	73	scripts/e2e/sdkdiff.buildSnapshot	no	no	n
 fs-path	scripts/e2e/sdkdiff/seed.go	81	scripts/e2e/sdkdiff.buildSnapshot	no	no	no	os.WriteFile (filesystem path)
 fs-path	scripts/e2e/sdkdiff/seed.go	168	scripts/e2e/sdkdiff.buildSnapshot	no	no	no	os.WriteFile (filesystem path)
 fs-path	scripts/e2e/sdkdiff/seed.go	168	scripts/e2e/sdkdiff.buildSnapshot	no	no	no	filepath.Join with variable component
-fs-path	scripts/e2e/sdkdiff/server.go	53	scripts/e2e/sdkdiff.setPort	no	yes	no	filepath.Join with variable component
-fs-path	scripts/e2e/sdkdiff/server.go	54	scripts/e2e/sdkdiff.setPort	no	yes	no	os.ReadFile (filesystem path)
-fs-path	scripts/e2e/sdkdiff/server.go	62	scripts/e2e/sdkdiff.setPort	no	yes	no	os.WriteFile (filesystem path)
-fs-path	scripts/e2e/sdkdiff/server.go	86	scripts/e2e/sdkdiff.startServer	no	yes	no	os.Create (filesystem path)
-fs-path	scripts/e2e/sdkdiff/server.go	86	scripts/e2e/sdkdiff.startServer	no	yes	no	filepath.Join with variable component
-exec	scripts/e2e/sdkdiff/server.go	90	scripts/e2e/sdkdiff.startServer	no	yes	no	exec.Command (process exec)
-net-out	scripts/e2e/sdkdiff/server.go	145	scripts/e2e/sdkdiff.apiCall	no	yes	no	http.NewRequest with variable URL
-crypto-compare	scripts/e2e/sdkdiff/server.go	152	scripts/e2e/sdkdiff.apiCall	no	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
-net-out	scripts/e2e/sdkdiff/server.go	160	scripts/e2e/sdkdiff.apiCall	no	yes	no	.Do (likely http.Client.Do; receiver type unresolved)
-deserialize	scripts/e2e/sdkdiff/server.go	167	scripts/e2e/sdkdiff.apiCall	no	yes	no	json.Unmarshal (target type unresolved)
-fs-path	scripts/e2e/sdkdiff/server.go	219	scripts/e2e/sdkdiff.copyTree	no	yes	no	filepath.Join with variable component
-fs-path	scripts/e2e/sdkdiff/server.go	221	scripts/e2e/sdkdiff.copyTree	no	yes	no	os.MkdirAll (filesystem path)
-fs-path	scripts/e2e/sdkdiff/server.go	226	scripts/e2e/sdkdiff.copyTree	no	yes	no	os.ReadFile (filesystem path)
-fs-path	scripts/e2e/sdkdiff/server.go	230	scripts/e2e/sdkdiff.copyTree	no	yes	no	os.WriteFile (filesystem path)
-exec	scripts/e2e/sdkdiff/server.go	235	scripts/e2e/sdkdiff.adminCmd	no	no	no	exec.Command (process exec)
+fs-path	scripts/e2e/sdkdiff/server.go	82	scripts/e2e/sdkdiff.setPort	no	yes	no	filepath.Join with variable component
+fs-path	scripts/e2e/sdkdiff/server.go	83	scripts/e2e/sdkdiff.setPort	no	yes	no	os.ReadFile (filesystem path)
+fs-path	scripts/e2e/sdkdiff/server.go	91	scripts/e2e/sdkdiff.setPort	no	yes	no	os.WriteFile (filesystem path)
+fs-path	scripts/e2e/sdkdiff/server.go	133	scripts/e2e/sdkdiff.startServerOnce	no	yes	no	os.Create (filesystem path)
+fs-path	scripts/e2e/sdkdiff/server.go	133	scripts/e2e/sdkdiff.startServerOnce	no	yes	no	filepath.Join with variable component
+exec	scripts/e2e/sdkdiff/server.go	137	scripts/e2e/sdkdiff.startServerOnce	no	yes	no	exec.Command (process exec)
+fs-path	scripts/e2e/sdkdiff/server.go	163	scripts/e2e/sdkdiff.startServerOnce	no	yes	no	os.ReadFile (filesystem path)
+fs-path	scripts/e2e/sdkdiff/server.go	163	scripts/e2e/sdkdiff.startServerOnce	no	yes	no	filepath.Join with variable component
+net-out	scripts/e2e/sdkdiff/server.go	169	scripts/e2e/sdkdiff.startServerOnce	no	yes	no	http.NewRequestWithContext with variable URL
+net-out	scripts/e2e/sdkdiff/server.go	174	scripts/e2e/sdkdiff.startServerOnce	no	yes	no	.Do (likely http.Client.Do; receiver type unresolved)
+net-out	scripts/e2e/sdkdiff/server.go	211	scripts/e2e/sdkdiff.apiCall	no	yes	no	http.NewRequest with variable URL
+crypto-compare	scripts/e2e/sdkdiff/server.go	218	scripts/e2e/sdkdiff.apiCall	no	yes	no	== / != on credential-named operand (operand type unresolved; may be []byte or string)
+net-out	scripts/e2e/sdkdiff/server.go	226	scripts/e2e/sdkdiff.apiCall	no	yes	no	.Do (likely http.Client.Do; receiver type unresolved)
+deserialize	scripts/e2e/sdkdiff/server.go	233	scripts/e2e/sdkdiff.apiCall	no	yes	no	json.Unmarshal (target type unresolved)
+fs-path	scripts/e2e/sdkdiff/server.go	285	scripts/e2e/sdkdiff.copyTree	no	yes	no	filepath.Join with variable component
+fs-path	scripts/e2e/sdkdiff/server.go	287	scripts/e2e/sdkdiff.copyTree	no	yes	no	os.MkdirAll (filesystem path)
+fs-path	scripts/e2e/sdkdiff/server.go	292	scripts/e2e/sdkdiff.copyTree	no	yes	no	os.ReadFile (filesystem path)
+fs-path	scripts/e2e/sdkdiff/server.go	296	scripts/e2e/sdkdiff.copyTree	no	yes	no	os.WriteFile (filesystem path)
+exec	scripts/e2e/sdkdiff/server.go	301	scripts/e2e/sdkdiff.adminCmd	no	no	no	exec.Command (process exec)
 fs-path	scripts/e2e/sdkdiff/spec.go	19	scripts/e2e/sdkdiff.loadSpec	no	no	no	os.ReadFile (filesystem path)
 deserialize	scripts/e2e/sdkdiff/spec.go	29	scripts/e2e/sdkdiff.loadSpec	no	no	no	yaml.Unmarshal (target type unresolved)
 deserialize	scripts/e2e/sdkdiff/types.go	49	scripts/e2e/sdkdiff.(Arg).UnmarshalJSON	no	no	yes	json.Unmarshal (target type unresolved)
@@ -1612,44 +1615,44 @@ fs-path	scripts/fuzzing/configcompat/oracle.go	59	scripts/fuzzing/configcompat.(
 deserialize	scripts/fuzzing/configspace/model.go	101	scripts/fuzzing/configspace.ParseModel	no	no	yes	yaml.Unmarshal (target type unresolved)
 template-regexp	scripts/fuzzing/configspace/model.go	142	scripts/fuzzing/configspace.ParseModel	no	no	yes	regexp.Compile with variable pattern
 exec	scripts/fuzzing/configspace/proc.go	66	scripts/fuzzing/configspace.niceCmd	no	yes	no	exec.CommandContext (process exec)
-fs-path	scripts/fuzzing/configspace/proc.go	205	scripts/fuzzing/configspace.pinnedRoots	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/proc.go	211	scripts/fuzzing/configspace.pinnedRoots	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/proc.go	218	scripts/fuzzing/configspace.pinnedRoots	no	yes	no	os.ReadFile (filesystem path)
+fs-path	scripts/fuzzing/configspace/proc.go	252	scripts/fuzzing/configspace.pinnedRoots	no	yes	no	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/proc.go	258	scripts/fuzzing/configspace.pinnedRoots	no	yes	no	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/proc.go	265	scripts/fuzzing/configspace.pinnedRoots	no	yes	no	os.ReadFile (filesystem path)
 fs-path	scripts/fuzzing/configspace/render.go	50	scripts/fuzzing/configspace.LoadTemplate	no	no	no	os.ReadFile (filesystem path)
 fs-path	scripts/fuzzing/configspace/render.go	50	scripts/fuzzing/configspace.LoadTemplate	no	no	no	filepath.Join with variable component
 deserialize	scripts/fuzzing/configspace/render.go	55	scripts/fuzzing/configspace.LoadTemplate	no	no	no	yaml.Unmarshal (target type unresolved)
 fs-path	scripts/fuzzing/configspace/render.go	58	scripts/fuzzing/configspace.LoadTemplate	no	no	no	os.ReadFile (filesystem path)
 fs-path	scripts/fuzzing/configspace/render.go	58	scripts/fuzzing/configspace.LoadTemplate	no	no	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	145	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	146	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	os.MkdirAll (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	149	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	os.ReadDir (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	160	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	160	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	169	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	170	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	251	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	os.WriteFile (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	251	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	266	scripts/fuzzing/configspace.(Case).resolve	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	268	scripts/fuzzing/configspace.(Case).resolve	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	292	scripts/fuzzing/configspace.(Case).basePW	no	yes	no	os.ReadFile (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	292	scripts/fuzzing/configspace.(Case).basePW	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	302	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	303	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	os.MkdirAll (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	304	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	os.WriteFile (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	304	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	305	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	os.WriteFile (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	305	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	306	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	307	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	os.MkdirAll (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	307	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	308	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	os.WriteFile (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	308	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	309	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	os.WriteFile (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	309	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	318	scripts/fuzzing/configspace.copyTree	no	yes	no	filepath.Join with variable component
-fs-path	scripts/fuzzing/configspace/render.go	320	scripts/fuzzing/configspace.copyTree	no	yes	no	os.MkdirAll (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	325	scripts/fuzzing/configspace.copyTree	no	yes	no	os.ReadFile (filesystem path)
-fs-path	scripts/fuzzing/configspace/render.go	329	scripts/fuzzing/configspace.copyTree	no	yes	no	os.WriteFile (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	148	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	149	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	os.MkdirAll (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	152	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	os.ReadDir (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	163	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	163	scripts/fuzzing/configspace.(Case).Materialize	no	yes	no	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	182	scripts/fuzzing/configspace.(Case).render	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	183	scripts/fuzzing/configspace.(Case).render	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	264	scripts/fuzzing/configspace.(Case).render	no	yes	yes	os.WriteFile (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	264	scripts/fuzzing/configspace.(Case).render	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	279	scripts/fuzzing/configspace.(Case).resolve	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	281	scripts/fuzzing/configspace.(Case).resolve	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	305	scripts/fuzzing/configspace.(Case).basePW	no	yes	no	os.ReadFile (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	305	scripts/fuzzing/configspace.(Case).basePW	no	yes	no	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	315	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	316	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	os.MkdirAll (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	317	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	os.WriteFile (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	317	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	318	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	os.WriteFile (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	318	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	319	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	320	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	os.MkdirAll (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	320	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	321	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	os.WriteFile (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	321	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	322	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	os.WriteFile (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	322	scripts/fuzzing/configspace.(Case).materialiseFixtures	no	yes	yes	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	331	scripts/fuzzing/configspace.copyTree	no	yes	no	filepath.Join with variable component
+fs-path	scripts/fuzzing/configspace/render.go	333	scripts/fuzzing/configspace.copyTree	no	yes	no	os.MkdirAll (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	338	scripts/fuzzing/configspace.copyTree	no	yes	no	os.ReadFile (filesystem path)
+fs-path	scripts/fuzzing/configspace/render.go	342	scripts/fuzzing/configspace.copyTree	no	yes	no	os.WriteFile (filesystem path)
 fs-path	scripts/fuzzing/configspace/runner.go	81	scripts/fuzzing/configspace.(runState).inproc	no	yes	yes	os.RemoveAll (filesystem path)
 fs-path	scripts/fuzzing/configspace/runner.go	97	scripts/fuzzing/configspace.Run	no	yes	yes	os.MkdirAll (filesystem path)
 fs-path	scripts/fuzzing/configspace/runner.go	100	scripts/fuzzing/configspace.Run	no	yes	yes	os.MkdirAll (filesystem path)

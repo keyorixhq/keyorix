@@ -1001,6 +1001,30 @@ func (c *KeyorixCore) holdsIdPEscalationRole(ctx context.Context, userID uint) (
 	return false, nil
 }
 
+// SSODefaultRoleIsAdminTier reports whether JIT provisioning with roleName as a
+// provider's default_role would grant a role idpAutoGrantEscalationVerdict calls
+// an escalation: the same verdict under which the GroupRoleMap reconcile refuses
+// a grant at login (applySSOManagedRole). The start-up check (server
+// wireSSODefaultRoleRefusal, #6526) calls it, so login and start-up share one
+// test. The role resolves as provisionSSOUser resolves it: trimmed, system_viewer
+// when empty, exact GetRoleByName. A role that does not exist is not admin-tier:
+// provisioning refuses it at login and grants nothing. err != nil: nothing was
+// decided.
+func (c *KeyorixCore) SSODefaultRoleIsAdminTier(ctx context.Context, roleName string) (bool, error) {
+	name := strings.TrimSpace(roleName)
+	if name == "" {
+		name = ssoDefaultRole
+	}
+	r, err := c.storage.GetRoleByName(ctx, name)
+	if errors.Is(err, storage.ErrRoleNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("resolving role %q: %w", name, err)
+	}
+	return c.idpAutoGrantEscalationVerdict(ctx, r.ID, r.Name)
+}
+
 // ensureSSOUser returns the resolved user if one exists; otherwise JIT-provisions one
 // via provisionSSOUser when p.AutoProvision is enabled. Extracted from CompleteSSO to
 // reduce its cognitive complexity.

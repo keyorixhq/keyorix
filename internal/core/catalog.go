@@ -612,6 +612,11 @@ func (c *KeyorixCore) RestoreProject(ctx context.Context, actorID, id uint) erro
 	// grant-shaped: the cascade events and the project.restored row are written in
 	// this same transaction (fail closed); the restore never commits unrecorded.
 	err := c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// ADR-139: the restore is grant-shaped; the actor's liveness again, on its
+		// locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, actorID); err != nil {
+			return err
+		}
 		var err error
 		if reactivated, err = tx.ReactivateMachineIdentitiesForRestoredProject(ctx, id, now); err != nil {
 			return err
@@ -813,6 +818,10 @@ func (c *KeyorixCore) RestoreEnvironment(ctx context.Context, actorID, projectID
 	// AUDIT-TX-3: restoring reinstates a scope under the project, so it is
 	// grant-shaped: the environment.restored row commits with it or not at all.
 	return c.withAuditedMutation(ctx, func(tx storage.Storage, tgt auditTarget) error {
+		// ADR-139: the actor's liveness again, on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, actorID); err != nil {
+			return err
+		}
 		if err := tx.RestoreEnvironment(ctx, projectID, id); err != nil {
 			return err
 		}

@@ -1,0 +1,1 @@
+ADR-139-SCOPE-GRANT-RECHECKS-ACTOR-IN-TX	./internal/core	TestActorGrantRace_vs_SuspendActor	default-ci	pending	-	ADR-139 Scope: every permitting write listed "no, fixed" refuses when the actor was suspended after its pre-transaction liveness read; the grant does not land (one subtest per site and backend; TestActorGrantRace_ActiveActorStillGrants is the control).

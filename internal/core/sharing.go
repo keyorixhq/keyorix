@@ -108,6 +108,10 @@ func (c *KeyorixCore) ShareSecret(ctx context.Context, req *ShareSecretRequest) 
 		if createdShare, err = tx.CreateShareRecord(ctx, shareRecord); err != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), err)
 		}
+		// ADR-139: the sharer's liveness again, on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, req.SharedBy); err != nil {
+			return err
+		}
 		eventType := ShareAuditEventCreated
 		if req.IsGroup {
 			eventType = ShareAuditEventGroupCreated
@@ -276,6 +280,11 @@ func (c *KeyorixCore) UpdateSharePermission(ctx context.Context, req *UpdateShar
 	widen := func(tx storage.Storage, tgt auditTarget) error {
 		cur, wantExp, err := lockShare(tx)
 		if err != nil {
+			return err
+		}
+		// ADR-139: the widening is a permitting write; the actor's liveness again,
+		// on its locked row (actorActiveFence).
+		if err := requireActorActiveInTx(ctx, tx, req.UpdatedBy); err != nil {
 			return err
 		}
 		return write(tx, tgt, cur, wantPerm, wantExp)

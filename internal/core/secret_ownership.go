@@ -178,6 +178,11 @@ func (c *KeyorixCore) transferOwnership(ctx context.Context, secretID, newOwnerI
 	var sharesReassigned int64
 	sink := &auditForwardSink{}
 	err = c.storage.WithTransaction(ctx, func(tx storage.Storage) error {
+		// ADR-139: ownership is an authority grant; the actor's liveness again, on
+		// its locked row (actorActiveFence). Covers the single and the bulk transfer.
+		if err := requireActorActiveInTx(ctx, tx, humanActorID(actorID, actorKind == ActorTypeMachine)); err != nil {
+			return err
+		}
 		matched, uerr := tx.UpdateSecretFields(ctx, secret.ID, storage.SecretFieldUpdate{OwnerID: &newOwnerID})
 		if uerr != nil {
 			return fmt.Errorf("%s: %w", i18n.T("ErrorStorageFailed", nil), uerr)
