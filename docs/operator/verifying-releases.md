@@ -82,7 +82,8 @@ Useful options: `--registry HOST/PATH` (your mirror), `--assets-dir DIR` (releas
 you already downloaded), `--skip-binaries` (skip the ~540 MB of binaries; SBOMs are still
 checked), `--offline` (never call api.github.com), `--cosign-args "..."` (extra cosign
 flags), `--trusted-root FILE` (the Sigstore `trusted_root.json` that cosign uses for the
-bundle check, see below). `scripts/release/verify-release.sh --help` lists all of them.
+bundle check, see below), `--require-bundle` (the RC-gate mode: the bundle check must
+PASS, see below). `scripts/release/verify-release.sh --help` lists all of them.
 
 A release after v0.97.0 has 33 assets: the 32 of earlier releases plus
 `checksums.txt.sigstore.json`. `release.assets` accepts both shapes and says which one it
@@ -152,6 +153,29 @@ cosign verify-blob --new-bundle-format --bundle "$V/checksums.txt.sigstore.json"
 
 `--new-bundle-format` is needed with cosign 2.x (cosign 3.x sets it by default). Without
 `--trusted-root`, cosign gets the trust root from its TUF cache or the Sigstore TUF mirror.
+
+**What the bundle check verifies offline.** With `--trusted-root trusted_root.json`,
+cosign checks everything in the bundle against that file and contacts nothing: the
+signature over `checksums.txt`, the Fulcio certificate chain, the signer identity and
+OIDC issuer in the certificate, and the Rekor entry's inclusion proof and signed
+timestamp against the Rekor public key. It does not query the Rekor log itself. The
+`.sig`/`.pem` check (`release.signature.cosign`) has no Rekor proof in its files, so it
+always needs the Rekor log online. On an isolated host that check FAILs, and the bundle
+check is the only proof of who signed.
+
+**cosign version for the bundle check.** verify-blob reads the Sigstore protobuf bundle
+from cosign **2.4.0** (sigstore/cosign#3796). With `--trusted-root` you need **2.6.0**:
+older versions still fetch the trust root from the Sigstore TUF mirror (sigstore/cosign#4347),
+which an isolated host cannot reach. `verify-release.sh` reads the cosign version. With an
+older cosign it reports `release.signature.bundle` as SKIP with the reason and the command
+to run elsewhere, and does not attempt the check. cosign 3 covers every check.
+
+**RC gate: `--require-bundle`.** Without the flag, a missing bundle (a release made
+before the bundle), no cosign or a cosign too old for the bundle is a SKIP. With
+`--require-bundle` each of these is a FAIL (exit 1), so a candidate is signed off only
+with a verified bundle. The flag changes nothing else. `scripts/release/rc-gate.sh` does
+not pass it yet. Setting `RC_GATE_VERIFY_ARGS` does not help: the gate counts that
+variable as a test hook, and a result made with it is not eligible for sign-off.
 
 **2. Binary provenance (which workflow run built it, from which commit).**
 
@@ -442,10 +466,18 @@ offline" above); v0.97.0 and earlier do not have it. For those releases the stro
 offline statement is: *I verified the full cosign signature on a
 connected host, and the files here match the `checksums.txt` that run verified*. For a
 release that has the bundle, `verify-release.sh --trusted-root trusted_root.json` checks it
-with cosign (`release.signature.bundle`), and `keyorix verify-release --trusted-root` checks
-it with no other tool. A `verify-release.sh` run with no network at all has not been
-tested yet: no published release carries the bundle so far, and the script also runs the
-`.sig`/`.pem` check, which needs Rekor. The two
+with cosign (`release.signature.bundle`; cosign >= 2.6.0, see "What the bundle check
+verifies offline" above), and `keyorix verify-release --trusted-root` checks it with no
+other tool. On an isolated host the command is:
+
+```sh
+scripts/release/verify-release.sh "$TAG" --offline --assets-dir "$PWD" \
+  --trusted-root trusted_root.json --skip-images --skip-charts
+```
+
+Expect `release.signature.bundle` to PASS and `release.signature.cosign` to FAIL: the
+`.sig`/`.pem` check needs the Rekor log. A real run of this command has not been done yet,
+because no published release carries the bundle so far. The two
 partial checks add nothing to that on their own. Do the connected-host run (below), keep its output, and compare the
 digests it prints with the ones the isolated run prints.
 
