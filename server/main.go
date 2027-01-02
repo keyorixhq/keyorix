@@ -500,6 +500,7 @@ var coreWiringSteps = []coreWiringStep{
 	wireSCIMJITNotice,
 	wireSSOAdminLocalLoginNotice,
 	wireRBACPermissionCatalog,
+	wireSSODefaultRoleRefusal,
 	wireAlertsWriteRole,
 	wireGlobalProjectRoleGrantsNotice,
 	wireBootstrapToken,

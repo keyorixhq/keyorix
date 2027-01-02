@@ -245,8 +245,9 @@ func (c *KeyorixCore) completePasswordSetup(ctx context.Context, tok *models.Set
 		}
 		return nil, fmt.Errorf("%w: %s: %w", ErrSetupPostVerdict, i18n.T("ErrorUserNotFound", nil), err)
 	}
-	// A suspended account cannot be activated via a setup link.
-	if AccountLoginBlocked(user.ID, user.AccountState) {
+	// A suspended or deactivated account cannot be activated via a setup link: the
+	// same gate every other login-class entry point applies, read before commit 1.
+	if !user.IsActive || AccountLoginBlocked(user.ID, user.AccountState) {
 		return nil, refuseSetup(errSetupRefusedAccount, fmt.Errorf("account suspended"))
 	}
 	// Externally-managed identities (SSO/SCIM) must not get a local password: it would

@@ -322,6 +322,11 @@ func (c *KeyorixCore) ResendAccountSetupLink(ctx context.Context, userID, create
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", i18n.T("ErrorUserNotFound", nil), err)
 	}
+	// A deactivated account is refused at the consume (completePasswordSetup); do not
+	// issue it a link that can only be dead.
+	if !user.IsActive {
+		return nil, fmt.Errorf("account is not active")
+	}
 	if AccountLoginBlocked(user.ID, user.AccountState) {
 		return nil, fmt.Errorf("account suspended")
 	}
