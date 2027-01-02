@@ -77,6 +77,7 @@ SecretTag	db_table	internal/storage/models	1
 SecretTemplate	db_table	internal/storage/models	1
 SecretVersion	db_table	internal/storage/models	1
 SecretVersionComment	db_table	internal/storage/models	1
+ServerReplica	db_table	internal/storage/models	1
 Session	db_table	internal/storage/models	1
 Setting	db_table	internal/storage/models	1
 SetupToken	db_table	internal/storage/models	1

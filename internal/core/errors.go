@@ -55,6 +55,12 @@ var (
 	// with restart-chain --resume-seal first.
 	ErrAuditRestartUnfinished = errors.New("a segment restart is unfinished")
 
+	// ErrOlderReplicaLive is the refusal of an audit purge while another replica
+	// that heartbeated within the registry's TTL runs an older build (#6330): the
+	// retention anchor a newer build writes is not parseable by an older one.
+	// Nothing was changed; the operator stops or upgrades the older replica first.
+	ErrOlderReplicaLive = errors.New("an older replica is running")
+
 	// ErrUserActiveStateConflict is returned by UpdateUser when a request that
 	// explicitly asserts IsActive (an actual flip or a redundant same-value set)
 	// loses a race against another concurrent UpdateUser call touching the same

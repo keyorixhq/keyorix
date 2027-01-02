@@ -66,6 +66,15 @@ type SystemStore interface {
 	// swapped is false (with a nil error) when another writer changed the row
 	// since; the caller re-reads. One statement, so it holds without any lock.
 	CompareAndSetSystemMetadata(ctx context.Context, key, old string, oldFound bool, value string) (swapped bool, err error)
+	// RecordServerReplicaHeartbeat upserts this replica's registry row (#6330): the
+	// first call inserts it, later calls refresh BuildVersion, SchemaEpoch and
+	// LastHeartbeat and keep StartedAt. The caller supplies the timestamps (the
+	// database clock where there is one), so replica clock skew does not matter.
+	RecordServerReplicaHeartbeat(ctx context.Context, replica *models.ServerReplica) error
+	// ListServerReplicasSeenSince returns every registry row whose LastHeartbeat is
+	// at or after since, oldest start first. An error means the registry could not
+	// be read; the audit purge treats that as a refusal.
+	ListServerReplicasSeenSince(ctx context.Context, since time.Time) ([]models.ServerReplica, error)
 	// GetRecoveryKeyRecord returns the local admin recovery key's verifier
 	// record (docs/design-b2-recover-admin.md §2); found is false on an
 	// install that predates this feature or has never generated one.

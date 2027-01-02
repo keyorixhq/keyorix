@@ -5997,6 +5997,24 @@ func (w *FaultyStorage) ListSecretsWithQuota(ctx context.Context) ([]models.Secr
 	return w.real.ListSecretsWithQuota(ctx)
 }
 
+func (w *FaultyStorage) ListServerReplicasSeenSince(ctx context.Context, since time.Time) ([]models.ServerReplica, error) {
+	fire, kind, injected := w.check("ListServerReplicasSeenSince")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			var zero1 []models.ServerReplica
+			return zero1, injected
+		case KindEffectThenError:
+			rv1, _ := w.real.ListServerReplicasSeenSince(ctx, since)
+			w.afterEffect()
+			return rv1, injected
+		}
+	}
+	return w.real.ListServerReplicasSeenSince(ctx, since)
+}
+
 func (w *FaultyStorage) ListSessionTokenHashesByFamily(ctx context.Context, familyID string) ([]string, error) {
 	fire, kind, injected := w.check("ListSessionTokenHashesByFamily")
 	if fire {
@@ -7178,6 +7196,23 @@ func (w *FaultyStorage) RecordPendingAuditEventFailure(ctx context.Context, id u
 		}
 	}
 	return w.real.RecordPendingAuditEventFailure(ctx, id, reason)
+}
+
+func (w *FaultyStorage) RecordServerReplicaHeartbeat(ctx context.Context, replica *models.ServerReplica) error {
+	fire, kind, injected := w.check("RecordServerReplicaHeartbeat")
+	if fire {
+		switch kind {
+		case KindPanic:
+			panic(injected)
+		case KindError:
+			return injected
+		case KindEffectThenError:
+			_ = w.real.RecordServerReplicaHeartbeat(ctx, replica)
+			w.afterEffect()
+			return injected
+		}
+	}
+	return w.real.RecordServerReplicaHeartbeat(ctx, replica)
 }
 
 func (w *FaultyStorage) ReleaseLegalHold(ctx context.Context, id uint, releasedBy uint, releasedAt time.Time, reason string) (bool, error) {
