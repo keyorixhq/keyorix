@@ -11,5 +11,13 @@
   for the class, `internal/core/guards/actor_liveness_fence_registry_guard_test.go`
   (`TestActorLiveness_EveryPreReadIsFencedOrClassified`): every `requireActorActive` /
   `requireInviterActive` caller calls the re-check itself, delegates to a function that does, or is
-  registered as restricting, no-grant or post-commit-checked with a reason. **Not covered**: whether
+  registered as restricting, no-grant or post-commit-checked with a reason. Lifting a secret's
+  suspension (`ResumeSecret`, and `ResumeProjectSecrets` through it) is such a write: it restores
+  value reads for every grantee (ACCOUNT-STATE-TAILS-2 item 2, guard
+  `internal/core/account_state_race_resume_secret_test.go`). A deferred grant (a pending membership
+  or an invitation) is not fenced when it is created; the grant is written at membership activation
+  or invitation accept, through `assignUserRole`, and re-checks the activating actor or the inviter
+  there (ACCOUNT-STATE-TAILS-2 item 3, guard `internal/core/account_state_race_deferred_grant_test.go`).
+  The grantee's own account state is not checked: a grant to a suspended account is allowed and
+  inert until reactivation (ADR-139). **Not covered**: whether
   a registered reason is true, and whether the re-check is in the same transaction as the write.
