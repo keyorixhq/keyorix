@@ -12,15 +12,14 @@ import (
 )
 
 // sensitiveURIPattern matches request paths that carry a single-use bearer
-// credential as a URL path segment. No live route takes one today: the setup
-// token travels in the page URL fragment and in the POST /auth/setup/describe and
-// /auth/setup/consume bodies, and every other sensitive identifier in the
-// codebase travels in a POST body or a header, never a path segment. The mask
-// stays for setup links sent before the page moved (<base_url>/auth/setup/<token>,
-// valid until they expire): the old GET route is gone, but a click on one is
-// still logged, as a 404, with the token in its path, and the token alone is
-// enough for full account takeover via POST /auth/setup/consume. The pattern is
-// written generally (…/setup/<tok>,
+// credential as a URL path segment. No route in this router takes one today:
+// GET /auth/setup/{token} was replaced by the /setup page, which reads the token
+// from the URL fragment and posts it to POST /auth/setup/describe and
+// POST /auth/setup/consume (#6425), and every other sensitive identifier in the
+// codebase travels in a POST body or a header, never a path segment. A setup
+// token is sufficient, on its own, for full account takeover, so the pattern is
+// kept as defence in depth for an old link or a look-alike route. It is written
+// generally (…/setup/<tok>,
 // …/invite/<tok>, …/password-reset/<tok>) so a future look-alike route is
 // covered too, and is a no-op for paths that don't match (e.g. the no-token
 // POST /auth/password-reset).

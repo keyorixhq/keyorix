@@ -72,8 +72,8 @@ func Recovery() func(next http.Handler) http.Handler { // NOSONAR -- cognitive c
 					}
 
 					// #G29: this used to log r.URL.Path raw, bypassing redaction
-					// entirely — a panic mid-request to e.g. a legacy setup link
-					// (/auth/setup/<token>) or the SSO callback (?code=...) would write that credential
+					// entirely — a panic mid-request to a credential path (the retired GET /auth/setup/{token})
+					// or the SSO callback (?code=...) would write that credential
 					// straight to the panic log. logSafeRequestURI (logger.go) is
 					// the SAME canonicalizing redact+strip-control function the
 					// access log uses, so this can't independently drift out of

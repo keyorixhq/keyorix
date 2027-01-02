@@ -135,7 +135,7 @@ ctl_tpl=git-config
 [ "$label" = b-dast ] && ctl_tpl=sqli-error-based
 templates=40 requests=200 errors=0
 case "${FAKE_NUCLEI:-ok}" in
-    ok | findings | mostly-401 | token-leak | unreadable | abort-after-b)
+    ok | findings | mostly-401 | token-leak | unreadable | abort-after-b | big-output | slow)
         echo "{\"template-id\":\"$ctl_tpl\",\"host\":\"dast-nuclei-control\",\"matched-at\":\"http://dast-nuclei-control:8099/x\",\"info\":{\"name\":\"ctl\",\"severity\":\"medium\"}}" >> "$jsonl" ;;
 esac
 case "${FAKE_NUCLEI:-ok}" in
@@ -160,6 +160,18 @@ if [ -n "${FAKE_EXTRACTED:-}" ] && [ "${label#b-}" != "$label" ]; then
     echo "{\"template-id\":\"leaky-$label\",\"host\":\"keyorix\",\"matched-at\":\"http://keyorix:8080/api/v1/projects/5\",\"info\":{\"name\":\"Leaky\",\"severity\":\"high\"},\"extracted-results\":[\"$FAKE_EXTRACTED\"]}" >> "$jsonl"
 fi
 echo "[INF] Templates loaded for current scan: $templates"
+# big-output: several pipe buffers of progress lines before the stats line, so the
+# docker | filter | tee pipeline has to keep draining. slow: the stats line comes
+# late, after the scan script's own liveness loop has ticked more than once.
+if [ "${FAKE_NUCLEI:-ok}" = big-output ]; then
+    pad="$(head -c 200 /dev/zero | tr '\0' 'x')"
+    i=0
+    while [ "$i" -lt 3000 ]; do
+        printf '[INF] progress %s %s\n' "$i" "$pad"
+        i=$((i + 1))
+    done
+fi
+[ "${FAKE_NUCLEI:-ok}" = slow ] && sleep 3
 if [ "$auth" = 1 ]; then
     st=200
     [ "${FAKE_NUCLEI:-ok}" = mostly-401 ] && st=401
@@ -393,6 +405,22 @@ run_case login-stdin-unread b KEYORIX_ADMIN_PASSWORD="$(head -c 90000 /dev/zero 
 n=login-stdin-unread
 check "$n: exit 0, not 141 (got $(rc_of $n))" test "$(rc_of $n)" = 0
 check "$n: SARIF published" published $n
+check "$n: heartbeat exit=0" heartbeat_exit $n 0
+# A nuclei run that prints far more than a pipe buffer, and one that is slow to
+# print its stats: neither may change the verdict. (No red case: the run pipeline
+# has no early-exit consumer, so these pin the green behaviour only.)
+run_case big-output all FAKE_NUCLEI=big-output
+n=big-output
+check "$n: exit 0 (got $(rc_of $n))" test "$(rc_of $n)" = 0
+check "$n: SARIF published" published $n
+check "$n: stats line recorded for every run" test "$(grep -c '^run=.* verdict=ok' "$work/$n/dast/results/"nuclei-*-run/summary.txt)" = 4
+check "$n: the full progress output reached the run log" test "$(grep -c '^\[INF\] progress ' "$work/$n/dast/results/"nuclei-*-run/run-a-root.log)" = 3000
+check "$n: heartbeat exit=0" heartbeat_exit $n 0
+run_case slow a FAKE_NUCLEI=slow
+n=slow
+check "$n: exit 0 (got $(rc_of $n))" test "$(rc_of $n)" = 0
+check "$n: SARIF published" published $n
+check "$n: no failed dir" not failed_dir $n
 check "$n: heartbeat exit=0" heartbeat_exit $n 0
 
 # ── control-server.py against a fake target ────────────────────────────────
