@@ -12,7 +12,9 @@ package admission
 //  4. Cluster cap: the switch to overloaded happens only inside the cap's
 //     transaction, which allows it only while, with this replica, fewer than
 //     half of the live replicas are overloaded. A cap that does not answer
-//     within 200 ms keeps the replica ready.
+//     within 200 ms keeps the replica ready. Every beat checks the cap again,
+//     so an overloaded replica reports ready once the cluster around it has
+//     shrunk (replicas lost while it was overloaded), not only at the switch.
 //
 // What this does not do: it never refuses or delays a request (the Limiter
 // does that), it never touches /health, and the /readyz handler reads only
@@ -43,6 +45,8 @@ const (
 	// CapDecisionTimeout bounds the cluster-cap transaction; past it the
 	// replica stays ready (rule 4).
 	CapDecisionTimeout = 200 * time.Millisecond
+	// leaveTimeout bounds the presence row delete when Run stops.
+	leaveTimeout = time.Second
 	// tickInterval is how often Run re-evaluates the rules.
 	tickInterval = time.Second
 	// ringSize holds the entry window plus the current, still filling second.
@@ -53,12 +57,17 @@ const (
 // PostgreSQL implementation is internal/storage ReplicaPresence; SQLite has none.
 type ClusterCap interface {
 	// Beat records this replica as live now with its overloaded flag, and
-	// returns how many OTHER replicas are live.
-	Beat(ctx context.Context, overloaded bool) (liveOthers int, err error)
+	// reports whether the cap holds for this replica being overloaded: at
+	// least one other replica is live and, with this one, fewer than half of
+	// the live replicas are overloaded (the TryMarkOverloaded condition).
+	Beat(ctx context.Context, overloaded bool) (capHolds bool, err error)
 	// TryMarkOverloaded marks this replica overloaded, in one transaction, only
 	// if at least one other replica is live and, with this one, fewer than half
 	// of the live replicas are marked overloaded. It reports whether it did.
 	TryMarkOverloaded(ctx context.Context) (bool, error)
+	// Leave removes this replica's presence row, so a stopped replica no
+	// longer counts as live for the others.
+	Leave(ctx context.Context) error
 }
 
 type bucket struct {
@@ -189,9 +198,12 @@ func (r *Readiness) Tick(ctx context.Context) {
 	}
 }
 
-// Beat writes this replica's presence row. An overloaded replica that finds
-// no other live replica, or cannot write its row, reports ready again: rule 3,
-// and the cap fails open.
+// Beat writes this replica's presence row. An overloaded replica for which
+// the cap no longer holds (no other live replica, or, with it, half or more of
+// the live replicas overloaded: the cluster shrank while it was overloaded),
+// or which cannot write its row, reports ready again: rules 3 and 4, and the
+// cap fails open. After such a reset its row is written once more without the
+// flag, so the others do not count it for another beat.
 func (r *Readiness) Beat(ctx context.Context) error {
 	if r == nil {
 		return nil
@@ -201,18 +213,24 @@ func (r *Readiness) Beat(ctx context.Context) error {
 		return nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, PresenceBeatInterval)
-	others, err := c.Beat(cctx, r.overloaded.Load())
-	cancel()
-	if err != nil || others == 0 {
+	defer cancel()
+	wasOverloaded := r.overloaded.Load()
+	holds, err := c.Beat(cctx, wasOverloaded)
+	if err != nil || !holds {
 		r.set(false)
+	}
+	if err == nil && !holds && wasOverloaded {
+		_, err = c.Beat(cctx, false)
 	}
 	return err
 }
 
 // Run attaches cap and evaluates the rules every second, writing the presence
-// row every PresenceBeatInterval, until ctx ends. With a nil cap it returns at
-// once: the replica is single node and never reports overloaded. logf reports
-// a failed presence write and its recovery.
+// row every PresenceBeatInterval, until ctx ends; then it removes the row
+// (best effort, bounded by leaveTimeout: a killed process leaves it to go
+// stale). With a nil cap it returns at once: the replica is single node and
+// never reports overloaded. logf reports a failed presence write and its
+// recovery.
 func (r *Readiness) Run(ctx context.Context, cap ClusterCap, logf func(format string, args ...any)) {
 	if r == nil || cap == nil {
 		return
@@ -239,6 +257,13 @@ func (r *Readiness) Run(ctx context.Context, cap ClusterCap, logf func(format st
 	for {
 		select {
 		case <-ctx.Done():
+			r.set(false)
+			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaveTimeout)
+			err := cap.Leave(lctx)
+			cancel()
+			if err != nil {
+				logf("admission readiness: could not remove this replica's presence row on stop (the others count it as live for up to %s): %v", PresenceLiveWindow, err)
+			}
 			return
 		case <-tick.C:
 		}

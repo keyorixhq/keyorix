@@ -18,7 +18,10 @@ only whether the database answers.
   each replica writes its `replica_presence` row every 5 seconds, and a replica switches to
   overloaded only if, counting itself, fewer than half of the live replicas are then overloaded.
   With 2 replicas neither switches. If that decision takes longer than 200 ms, or the database
-  cannot be reached, the replica stays ready.
+  cannot be reached, the replica stays ready. Each presence write checks the same rule again: an
+  overloaded replica goes ready within 5 seconds once replicas have gone away and it would no
+  longer be allowed. A replica that shuts down cleanly deletes its row; one that is killed still
+  counts as live for up to 15 seconds.
 - New metrics `keyorix_readiness_overloaded` (0 or 1) and
   `keyorix_readiness_overload_transitions_total{to="overloaded"|"ready"}`.
 

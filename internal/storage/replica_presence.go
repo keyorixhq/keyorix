@@ -51,21 +51,33 @@ type presenceCounts struct {
 	Over int
 }
 
-// Beat writes this replica's row (live now, with overloaded) and returns how
-// many other replicas are live. It also prunes rows of replicas gone for an hour.
-func (p *ReplicaPresence) Beat(ctx context.Context, overloaded bool) (int, error) {
+// Beat writes this replica's row (live now, with overloaded) and reports
+// whether the cap holds for this replica being overloaded (capAllows on the
+// live other rows), so an overloaded replica can leave once the cluster has
+// shrunk under it. It takes no lock: a stale answer only ever makes a replica
+// leave overloaded early. It also prunes rows of replicas gone for an hour.
+func (p *ReplicaPresence) Beat(ctx context.Context, overloaded bool) (bool, error) {
 	db := p.db.WithContext(ctx)
 	if err := db.Exec(upsertPresenceSQL, p.id, overloaded).Error; err != nil {
-		return 0, fmt.Errorf("write presence row: %w", err)
+		return false, fmt.Errorf("write presence row: %w", err)
 	}
 	var c presenceCounts
 	if err := db.Raw(liveOthersSQL, p.id, presenceLiveSeconds).Scan(&c).Error; err != nil {
-		return 0, fmt.Errorf("count live replicas: %w", err)
+		return false, fmt.Errorf("count live replicas: %w", err)
 	}
 	if err := db.Exec("DELETE FROM replica_presence WHERE last_seen < now() - interval '" + presencePruneAfter + "'").Error; err != nil {
-		return 0, fmt.Errorf("prune presence rows: %w", err)
+		return false, fmt.Errorf("prune presence rows: %w", err)
 	}
-	return c.Live, nil
+	return capAllows(c.Live, c.Over), nil
+}
+
+// Leave deletes this replica's row, so a replica that stops (a rolling update,
+// a scale-down) stops counting as live at once instead of for 15 s.
+func (p *ReplicaPresence) Leave(ctx context.Context) error {
+	if err := p.db.WithContext(ctx).Exec("DELETE FROM replica_presence WHERE replica_id = ?", p.id).Error; err != nil {
+		return fmt.Errorf("remove presence row: %w", err)
+	}
+	return nil
 }
 
 // TryMarkOverloaded marks this replica overloaded only if at least one other

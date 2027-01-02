@@ -29,18 +29,26 @@ func (c *fakeClock) Add(d time.Duration) {
 type fakeCap struct {
 	mu         sync.Mutex
 	allow      bool
-	others     int
+	holds      bool
 	tries      int
 	beats      []bool
 	beatErr    error
 	tryMarkErr error
+	left       int
 }
 
-func (f *fakeCap) Beat(_ context.Context, overloaded bool) (int, error) {
+func (f *fakeCap) Beat(_ context.Context, overloaded bool) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.beats = append(f.beats, overloaded)
-	return f.others, f.beatErr
+	return f.holds && f.beatErr == nil, f.beatErr
+}
+
+func (f *fakeCap) Leave(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.left++
+	return nil
 }
 
 func (f *fakeCap) TryMarkOverloaded(context.Context) (bool, error) {
@@ -66,7 +74,7 @@ func newReadinessRig(t *testing.T, limit int) *readinessRig {
 	t.Helper()
 	l := New(config.AdmissionConfig{Enabled: true, MaxInFlight: limit, MaxWait: "1ms"})
 	clk := &fakeClock{t: time.Unix(1_800_000_000, 0)}
-	fc := &fakeCap{allow: true, others: 2}
+	fc := &fakeCap{allow: true, holds: true}
 	l.readiness.now = clk.Now
 	l.readiness.cap = fc
 	g := &readinessRig{t: t, l: l, r: l.readiness, clk: clk, cap: fc, limit: limit}
@@ -230,6 +238,32 @@ func TestReadiness_OverloadedNeedsSustainedRefusals(t *testing.T) {
 	})
 }
 
+// TestReadiness_ExportSubLimitIsNotOverload: refusals by the export
+// sub-limit while normal slots are free never make the replica overloaded.
+func TestReadiness_ExportSubLimitIsNotOverload(t *testing.T) {
+	l := New(config.AdmissionConfig{Enabled: true, MaxInFlight: 4, ExportMaxInFlight: 1, MaxWait: "1ms"})
+	clk := &fakeClock{t: time.Unix(1_800_000_000, 0)}
+	l.readiness.now = clk.Now
+	l.readiness.cap = &fakeCap{allow: true, holds: true}
+	rel, refused := l.Admit(context.Background(), HTTP, Export)
+	if refused != Admitted {
+		t.Fatalf("first export refused: %s", refused)
+	}
+	defer rel()
+	for range 3 * EntryWindow {
+		for range 3 {
+			if _, refused := l.Admit(context.Background(), HTTP, Export); refused == Admitted {
+				t.Fatal("the export sub-limit admitted a second export")
+			}
+		}
+		clk.Add(time.Second)
+		l.readiness.Tick(context.Background())
+	}
+	if l.readiness.Overloaded() {
+		t.Fatal("export sub-limit refusals made the replica overloaded with normal slots free")
+	}
+}
+
 // TestReadiness_ExitNeedsCalm is rule 2: ready again only after 15 s with no
 // refusal AND in-flight below half the limit.
 func TestReadiness_ExitNeedsCalm(t *testing.T) {
@@ -310,12 +344,25 @@ func TestReadiness_ExitNeedsCalm(t *testing.T) {
 		}
 	})
 
-	t.Run("no other live replica ends overloaded at the next beat", func(t *testing.T) {
+	t.Run("the cap no longer holding ends overloaded at the next beat", func(t *testing.T) {
 		g := overloadedRig(t)
-		g.cap.others = 0
+		g.cap.holds = false // no other live replica, or half or more overloaded
 		_ = g.r.Beat(context.Background())
 		if g.r.Overloaded() {
-			t.Fatal("still overloaded as the only live replica")
+			t.Fatal("still overloaded although the cap no longer holds")
+		}
+		if n := len(g.cap.beats); n < 2 || !g.cap.beats[n-2] || g.cap.beats[n-1] {
+			t.Fatalf("the reset must rewrite the row without the flag at once, beats %v", g.cap.beats)
+		}
+	})
+
+	t.Run("the cap holding keeps overloaded across beats", func(t *testing.T) {
+		g := overloadedRig(t)
+		for range 3 {
+			_ = g.r.Beat(context.Background())
+		}
+		if !g.r.Overloaded() {
+			t.Fatal("a beat reset an overloaded replica the cap still allows")
 		}
 	})
 }

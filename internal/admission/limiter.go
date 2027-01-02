@@ -139,7 +139,9 @@ func (l *Limiter) Admit(ctx context.Context, tr Transport, class Class) (release
 	deadline := start.Add(l.maxWait)
 	if class == Export {
 		if r := l.acquire(ctx, l.exports, deadline); r != Admitted {
-			l.refuse(tr, class, r, start)
+			// The export sub-limit, not the server's capacity: not an
+			// overload decision for readiness.
+			l.refuse(tr, class, r, start, false)
 			return nil, r
 		}
 	}
@@ -147,7 +149,7 @@ func (l *Limiter) Admit(ctx context.Context, tr Transport, class Class) (release
 		if class == Export {
 			<-l.exports
 		}
-		l.refuse(tr, class, r, start)
+		l.refuse(tr, class, r, start, true)
 		return nil, r
 	}
 	waitSeconds.WithLabelValues("admitted").Observe(time.Since(start).Seconds())
@@ -162,10 +164,14 @@ func (l *Limiter) Admit(ctx context.Context, tr Transport, class Class) (release
 	}), Admitted
 }
 
-func (l *Limiter) refuse(tr Transport, class Class, r Reason, start time.Time) {
+// refuse records a refusal; overload is false for a refusal by the export
+// sub-limit, which readiness does not count.
+func (l *Limiter) refuse(tr Transport, class Class, r Reason, start time.Time, overload bool) {
 	waitSeconds.WithLabelValues("refused").Observe(time.Since(start).Seconds())
 	refusedTotal.WithLabelValues(string(tr), string(class), string(r)).Inc()
-	l.readiness.Record(true)
+	if overload {
+		l.readiness.Record(true)
+	}
 }
 
 // acquire takes one slot of ch, waiting until deadline (or the request's own

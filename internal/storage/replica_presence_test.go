@@ -233,7 +233,11 @@ func TestReadiness_ClusterCapKeepsHalfReady(t *testing.T) {
 // hangingCap answers only when its context ends.
 type hangingCap struct{}
 
-func (hangingCap) Beat(ctx context.Context, _ bool) (int, error) { <-ctx.Done(); return 0, ctx.Err() }
+func (hangingCap) Beat(ctx context.Context, _ bool) (bool, error) {
+	<-ctx.Done()
+	return true, ctx.Err()
+}
+func (hangingCap) Leave(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 func (hangingCap) TryMarkOverloaded(ctx context.Context) (bool, error) {
 	<-ctx.Done()
 	return true, ctx.Err()
