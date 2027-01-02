@@ -22,6 +22,7 @@ var sqliteOpenAllowlist = map[string]string{
 	"server/admin/restore.go":                       "read-only (mode=ro) inspection of a backup/restore artifact",
 	"internal/auditverify/db.go":                    "read-only (mode=ro) audit-chain verification of an artifact",
 	"internal/storage/sqliteintegrity/integrity.go": "read-only (mode=ro) PRAGMA integrity_check of the configured database",
+	"scripts/powercut-modes/syncpull/main.go":       "hand-run test tool for the SQLite driver itself: one connection, its own throwaway database, no Keyorix data or storage code",
 }
 
 // TestSQLiteOpenPaths_AllGoThroughTheWriteGate is the structural half of the #2630
