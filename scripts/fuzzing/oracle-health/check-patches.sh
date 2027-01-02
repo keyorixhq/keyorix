@@ -12,7 +12,8 @@
 #
 # A stale patch also prints the file, the first conflicting hunk, the first line the plant
 # changes, whether that line is still in the file (context drifted: regenerate) or gone
-# (code changed shape: re-model or remove the plant) and the fuzz target that owns it.
+# (code changed shape: re-model or remove the plant), the fuzz target that owns it and
+# the commit that last touched the file (the PR that broke the plant).
 #
 # Usage: check-patches.sh [--entries DIR]
 # Exit:  0 every patch applies, 1 at least one patch is missing, stale or has a bad
@@ -38,7 +39,7 @@ root=$(git -C "$here" rev-parse --show-toplevel) || exit 2
 # drift: regenerate) or gone (code rewritten: re-model or remove the plant). Prints nothing
 # for any other error.
 explain_stale() {
-	local patch=$1 err=$2 loc file line hunk changed expect text hit at drift
+	local patch=$1 err=$2 loc file line hunk changed expect text hit at drift last
 	case $err in *"patch failed: "*) ;; *) return 0 ;; esac
 	loc=${err#*patch failed: }
 	file=${loc%:*}
@@ -73,6 +74,10 @@ explain_stale() {
 		;;
 	esac
 	echo "       target: ${OH_TARGET:-$OH_RUN} in ${OH_PKG:-?}"
+	# The commit that last changed the file is the usual culprit when this runs on every
+	# head, so name it (its subject, and the PR number when the subject carries one).
+	last=$(git -C "$root" log -1 --format='%h %s' -- "$file" 2>/dev/null | cut -c1-120)
+	[ -z "$last" ] || echo "       last touched by: $last"
 }
 
 msgdir=$(mktemp -d) || exit 2

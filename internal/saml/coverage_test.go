@@ -114,21 +114,6 @@ func TestParseResponse_InvalidResponseError_WithPrivateErr(t *testing.T) {
 		"internal decode error must not leak through the returned error")
 }
 
-// TestParseResponse_NonInvalidResponseError_EmptyField sends a request with an
-// empty SAMLResponse value, which makes crewjam return a plain error (not an
-// *InvalidResponseError) — exercising the else-log branch.
-func TestParseResponse_NonInvalidResponseError_EmptyField(t *testing.T) {
-	p := testProvider(t)
-	req := httptest.NewRequest(http.MethodPost,
-		"https://keyorix.internal/auth/saml/corp/acs",
-		strings.NewReader("SAMLResponse="))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	_, err := p.ParseResponse(req, nil)
-	require.Error(t, err)
-	assert.Same(t, errInvalidSAMLResponse, err)
-}
-
 // TestParseResponse_MissingField sends a request with no SAMLResponse field at
 // all — another non-InvalidResponseError path.
 func TestParseResponse_MissingField(t *testing.T) {

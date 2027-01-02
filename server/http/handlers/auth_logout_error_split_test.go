@@ -109,13 +109,4 @@ func TestLogout_StorageFailure_Returns500NotSilent401(t *testing.T) {
 		"a real storage failure during the session lookup must surface as 500, not a silent 401")
 }
 
-func TestLogout_NotFoundSession_Returns401Unchanged(t *testing.T) {
-	// #2337's own externally-visible behavior, byte-for-byte: still 401 for an ordinary
-	// not-found/already-invalidated token.
-	h := newAuthHandlerS8(t)
-	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
-	req.Header.Set("Authorization", "Bearer notarealsessiontoken")
-	w := httptest.NewRecorder()
-	h.Logout(w, req)
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
-}
+// The ordinary not-found case (still 401) is TestLogout_InvalidToken_S8 in handlers_s8_test.go.

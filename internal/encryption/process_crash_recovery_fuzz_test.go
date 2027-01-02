@@ -919,10 +919,6 @@ func (w *pcrashWorld) checkBackupAfterKilledRotation(t *testing.T, killAt int64,
 	return nil
 }
 
-// pcrashCleanHostRefusal is restore's refusal of an archive whose key-file count
-// differs from the target's (validateKeyFileSetV2).
-const pcrashCleanHostRefusal = "key file(s) but this config"
-
 // checkBackupAfterCompletedRotation is the positive control of the clean-host
 // check: a kill point past the last seam, so a rotation that ran to the end,
 // and a backup that must restore on the same clean host.
@@ -956,12 +952,6 @@ func (w *pcrashWorld) checkBackupAfterCompletedRotation(t *testing.T) []string {
 
 // checkCleanHostRestore restores the same archive onto an install that never saw
 // the rotation, which is what a restore after losing the machine looks like.
-//
-// KNOWN FINDING #4058: while a killed rotation's .pending key file exists, backup
-// archives it (keyfiles.Registry) and exits 0, and restore then refuses the
-// archive on a target without that file (validateKeyFileSetV2). That one refusal
-// skips, and only while dek.key.pending is still in the data dir; anything else
-// here fails. Remove the skip when #4058 is fixed.
 func (w *pcrashWorld) checkCleanHostRestore(t *testing.T, dir, label string, st pcrashExecState) []string {
 	t.Helper()
 	target := t.TempDir()
@@ -983,12 +973,6 @@ func (w *pcrashWorld) checkCleanHostRestore(t *testing.T, dir, label string, st 
 		return []string{"clean-host restore panicked: " + pcrashTail(r.output)}
 	}
 	if r.exit != 0 {
-		if _, statErr := os.Stat(filepath.Join(dir, "keys", "dek.key.pending")); statErr == nil && strings.Contains(r.output, pcrashCleanHostRefusal) {
-			// #4058. To see the refusal, -v prints this skip message and the kill
-			// point is the subtest name:
-			//   KEYORIX_PCRASH_EXHAUSTIVE=1 go test ./internal/encryption/ -run 'TestProcessCrashBackupAfterKilledRotation/12' -count=1 -v
-			t.Skipf("#4058: backup exited 0 but its archive is refused on a clean host while dek.key.pending is present (killed at %s): %s", label, pcrashTail(r.output))
-		}
 		return []string{fmt.Sprintf("backup exited 0 but its archive is refused on a clean host (killed at %s): %s", label, pcrashTail(r.output))}
 	}
 	t.Logf("outcome: clean-host restore succeeded (killed at %s)", label)
