@@ -70,6 +70,22 @@ class H(http.server.BaseHTTPRequestHandler):
             self.reply(200, "text/plain", read(good))
         elif p == "/redirect":
             self.reply(302, txt, b"", [("Location", "/good")])
+        elif p == "/oversize":
+            # honest Content-Length, far above the script's 64 KiB cap
+            self.reply(200, txt, b"A" * (256 * 1024))
+        elif p == "/oversize-nolength":
+            # no Content-Length: the body is delimited by closing the connection
+            self.send_response(200)
+            self.send_header("Content-Type", txt)
+            self.end_headers()
+            try:
+                for _ in range(64):
+                    self.wfile.write(b"A" * 65536)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        elif p == "/ctl-headers":
+            # ESC sequences in the two header values the script echoes
+            self.reply(200, "text/html\x1b[31mCTYPE\x1b[0m", read(good), [("Location", "/x\x1b[2JLOC\x07")])
         elif p == "/shutdown":
             self.reply(200, txt, b"bye\n")
             self.server.done = True
@@ -140,6 +156,35 @@ rc=0
 out="$("$live" "http://example.invalid/.well-known/security.txt" 2>&1)" || rc=$?
 [ "$rc" -eq 2 ] || die "plain http to a non-loopback host: exit $rc, want 2: $out"
 echo "ok: http to a non-loopback host is refused (exit 2)"
+
+# Userinfo can make curl fetch another host than the loopback one the scheme check saw:
+# http://127.0.0.1:1@example.invalid/x goes to example.invalid:80. Refused, exit 2.
+for bad in "http://127.0.0.1:1@example.invalid/x" "http://localhost@example.invalid/x" "https://user:pw@keyorix.com/.well-known/security.txt"; do
+  rc=0
+  out="$("$live" "$bad" 2>&1)" || rc=$?
+  [ "$rc" -eq 2 ] || die "URL with userinfo '$bad': exit $rc, want 2: $out"
+  grep -q 'must not contain userinfo' <<<"$out" || die "URL with userinfo '$bad': no userinfo message: $out"
+done
+echo "ok: a URL with userinfo is refused (exit 2)"
+
+# Oversized responses fail the fetch with a clear message and do not fill TMPDIR,
+# with and without a Content-Length header.
+for path in /oversize /oversize-nolength; do
+  rc=0
+  out="$(SECURITY_TXT="$work/good.txt" "$live" "$base$path" 2>&1)" || rc=$?
+  [ "$rc" -eq 1 ] || die "$path: exit $rc, want 1: $out"
+  grep -q '^FAIL fetch: the response is larger than 65536 bytes' <<<"$out" || die "$path: no oversize message: $out"
+done
+echo "ok: an oversized body fails the fetch with a clear message (exit 1)"
+
+# Control characters in Location and Content-Type are stripped from the echoed values.
+rc=0
+out="$(SECURITY_TXT="$work/good.txt" "$live" "$base/ctl-headers" 2>&1)" || rc=$?
+[ "$rc" -eq 1 ] || die "control characters in headers: exit $rc, want 1: $out"
+grep -q "^FAIL content-type: 'text/html\[31mCTYPE\[0m'" <<<"$out" || die "content-type not echoed stripped: $out"
+grep -q "a Location header is present ('/x\[2JLOC')" <<<"$out" || die "location not echoed stripped: $out"
+if LC_ALL=C grep -q '[[:cntrl:]]' <<<"$out"; then die "output still contains a control character: $(printf '%s' "$out" | od -c | head -n 20)"; fi
+echo "ok: control characters in echoed header values are stripped"
 
 # Connection refused: one FAIL fetch line, exit 1.
 rc=0

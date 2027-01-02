@@ -54,23 +54,37 @@ func (s *swServer) output() string {
 	return string(b)
 }
 
-// swStartServer starts the server binary in dir, logging to a file in dir.
+// swStartServer starts the server binary in dir, logging to a file in dir, and
+// returns once it has bound its HTTP listener. The port in dir's config was free
+// when it was picked; a bind failure moves the config to a fresh port and starts
+// the server again (bootRetryingBind). A server that did not bind for another
+// reason is returned as it is: the caller's waitLog reports what it logged.
 func swStartServer(t *testing.T, bin, dir string) *swServer {
 	t.Helper()
-	cmd := exec.Command(bin)
-	cmd.Dir = dir
-	cmd.Env = append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-sw", "KEYORIX_CONFIG_PATH=./keyorix.yaml")
-	logPath := filepath.Join(dir, fmt.Sprintf("server-%d.log", time.Now().UnixNano()))
-	f, err := os.Create(logPath) // #nosec G304 -- test temp dir
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = f.Close() })
-	cmd.Stdout, cmd.Stderr = f, f
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+	var srv *swServer
+	bootRetryingBind(t, dir, func() (string, bool) {
+		cmd := exec.Command(bin)
+		cmd.Dir = dir
+		cmd.Env = append(baseEnv(dir), "KEYORIX_MASTER_PASSWORD=test-passphrase-sw", "KEYORIX_CONFIG_PATH=./keyorix.yaml")
+		logPath := filepath.Join(dir, fmt.Sprintf("server-%d.log", time.Now().UnixNano()))
+		f, err := os.Create(logPath) // #nosec G304 -- test temp dir
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.Close() })
+		cmd.Stdout, cmd.Stderr = f, f
+		require.NoError(t, cmd.Start())
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		})
+		srv = &swServer{cmd: cmd, logPath: logPath}
+		log, bound := awaitBound(logPath, 0, nil, childBindWait)
+		if !bound && logShowsBindFailure(log) {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
+		return log, bound
 	})
-	return &swServer{cmd: cmd, logPath: logPath}
+	return srv
 }
 
 func (s *swServer) waitLog(t *testing.T, needle string, within time.Duration) {

@@ -160,6 +160,15 @@ What the software cannot do for you:
   substitute for `strict`.
 - A rollback of the whole volume (restoring an old image onto the device)
   rewinds history, including revocations. See [§6](#6-backup-and-restore).
+- **The file system can need a repair at boot.** On ext4, a power cut can
+  leave the file system journal damaged when the disk saves a 4 KB block in
+  parts, and the system then needs `fsck` at boot before the volume can be
+  used. This was seen once in 85 simulated power cuts on a disk that honours
+  flushes, in an image without `fsck` in its initramfs, and not in 120 further
+  cuts with it; how often it happens on real hardware is not known. Build the
+  device image with `fsck` in its initramfs. Whether `fsck` repairs such a
+  journal in every case was not shown; the unit's `RequiresMountsFor=` keeps
+  the server stopped while the data volume is not mounted.
 
 ### Finding a damaged file
 
@@ -406,8 +415,25 @@ environment nor on the command line
 to be mounted, and never gives up retrying a start that can succeed (it stops
 on an exit that only an operator can fix; see "Start after a reboot"). `deploy/edge/edge_units_test.go`
 runs the unit's real `ExecStart` line against the built server, kills it and
-runs it again, and pins the directives above; it does not boot a real systemd
-or launchd (pending the e2e VM).
+runs it again, and pins the directives above.
+
+The systemd unit was booted for real on Debian 13 (systemd 257) in a virtual
+machine on 2027-01-02. That boot showed what a test run as an ordinary user
+could not: systemd hands a service with `User=` its credential as a root-owned
+file of mode 0440, group root, which the service user reads through an ACL
+entry (the group bits `stat` shows are the ACL mask). The server refused it as
+group-readable and exited 78. It now accepts exactly that shape for
+`--passphrase-file`, the `*_FILE` variables (`KEYORIX_MASTER_PASSWORD_FILE`),
+a file KEK and Shamir share files: owned by root, no group write or execute
+bit, nothing for others, directly inside `$CREDENTIALS_DIRECTORY`, which must
+itself be owned by root and writable by nobody else, all judged on the opened
+file (`IsSystemdCredential`, `internal/secretenv`). Any other group- or
+world-readable file is still refused. With that change the shipped unit (paths
+and user renamed, nothing else) was booted again on the same kind of host,
+Debian 13 with systemd 257: healthy about 3 s after `systemctl start`, and
+healthy again about 31 s after a `kill -9` of the server (`RestartSec=30`). The
+credential there was `-r--r-----+ root root` in a `dr-xr-x---+ root root`
+directory. The launchd plist has not been booted.
 
 **Recovering from stuck states.** Each of these is exercised against the real
 binary (`server/edge_unattended_integration_test.go`, `scripts/edge/crash-soak.sh`):
