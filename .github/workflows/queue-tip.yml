@@ -1,0 +1,105 @@
+name: Queue tip
+
+# The "queue-tip" check (QUEUE-TIP-CI-1): rebuilds main + the PRs already in
+# the merge queue (queue order) + one PR, and re-runs the generators, the
+# no-link compile and the queue-tip guard packages there. The check itself is
+# scripts/ci/queue-tip.sh (read its header); this file only runs it, so a
+# local run in a clean clone gives the same verdict.
+#
+# SHADOW: started by hand or by the coordinator (gh workflow run queue-tip.yml
+# -f pr=N -f head=SHA -f main=SHA); nothing gates on it. It must never become
+# a required check and has no pull_request / merge_group trigger. Run
+# conclusion = verdict (success = PASS, failure = FAIL; the step summary and the
+# last log line carry the reason).
+#
+# Trust boundary. This job runs code from PRs that are not merged (the queued
+# PRs' and the dispatched PR's generators and tests), on a run whose ref is
+# main. Therefore:
+#   - the workflow file and the script come from main; PR heads are only
+#     fetched and merged inside the script, after the queue was read;
+#   - the token is read-only (permissions below) and is in the environment of
+#     one step only, "Read the merge queue", which runs no PR code; checkout
+#     does not persist it (persist-credentials: false);
+#   - inputs go through env, never ${{ }} inside run:, and the script refuses
+#     anything that is not a PR number or a 40-hex sha;
+#   - caches are restored, never saved: setup-go's own cache is off (it would
+#     save a main-scoped cache after PR code ran), and the restore below reads
+#     setup-go's main entry (same key and paths, so the same cache version);
+#   - the script stops workflow commands while PR code runs.
+#   Not prevented: PR code with sudo on the runner can read the job's runtime
+#   token from runner memory and write a main-scoped Actions cache entry. See
+#   the QUEUE-TIP-CI-1 report: dispatch it only for PRs from this repo's own
+#   branches until that is decided.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number to test on the queue tip
+        required: true
+        type: string
+      head:
+        description: The PR's head commit (40-hex sha)
+        required: true
+        type: string
+      main:
+        description: The main commit to build on (40-hex sha)
+        required: true
+        type: string
+
+run-name: queue-tip #${{ inputs.pr }} ${{ inputs.head }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: queue-tip-${{ inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  queue-tip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merges need the merge bases; the history without old file
+          # contents is enough (blobs are fetched when a merge needs them).
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Read the merge queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: scripts/ci/queue-tip.sh --read-queue "$PR" > "$RUNNER_TEMP/queue.txt"
+
+      - name: Set up Go
+        id: setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      # setup-go's module + build cache from main, restore only. Key and paths
+      # are setup-go's own for ubuntu-24.04 x64 (absolute paths: the cache
+      # version is derived from them), so this reads the entry ci.yml's jobs
+      # save on main.
+      - name: Restore Go cache (restore only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /home/runner/go/pkg/mod
+            /home/runner/.cache/go-build
+          key: setup-go-Linux-x64-ubuntu24-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            setup-go-Linux-x64-ubuntu24-go-${{ steps.setup-go.outputs.go-version }}-
+
+      - name: Queue-tip check
+        env:
+          QT_PR: ${{ inputs.pr }}
+          QT_HEAD: ${{ inputs.head }}
+          QT_MAIN: ${{ inputs.main }}
+        run: scripts/ci/queue-tip.sh --queue-file "$RUNNER_TEMP/queue.txt"
