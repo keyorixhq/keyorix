@@ -13,6 +13,11 @@
   exist while the operation was never applied (STORAGE-ERR-CLASS-3). Guard:
   `scope_resolver_read_fault_test.go` (`TestScopeResolverReadFault_*`, internal/faultstorage on each
   target read, red before) and the source scan `TestNoStorageReadErrorFoldedIntoNotFound`, which also reads server/middleware/auth.go
-  (internal/core/guards). **Not covered**: `RequireScopedSecretRefPermission` (core
-  `ResolveSecretRef` folds the `GetSecretByName` read into `ErrSecretRefNotFound`), and the gRPC
-  `authorizeScopedTarget` callers.
+  (internal/core/guards), `scope_resolver_ref_read_fault_test.go:TestScopeResolverRefReadFault`
+  (`RequireScopedSecretRefPermission`: a `ListProjects` / `ListEnvironmentsByProject` /
+  `GetSecretByName` fault is 503 for a global holder, the absent-ref 403 for anyone else),
+  `server/grpc/services/scope_resolver_read_fault_test.go` (`TestDynamicSecretService_ScopedTarget_ReadFaultIsUnavailable`,
+  `TestShareService_AuthorizeShareScoped_ReadFaultIsUnavailable`) and
+  `server/grpc/services/secret_mutation_lookup_fault_test.go:TestSecretRPC_TargetFetchFault_IsUnavailableForGlobalHolder`.
+  **Not covered**: the gRPC `authorizeScopedTarget` caller for dynamic-secret leases
+  (`dynamic_secret_service.go`, "lease not found").
