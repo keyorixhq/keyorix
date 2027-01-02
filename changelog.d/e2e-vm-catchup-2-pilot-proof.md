@@ -1,0 +1,2 @@
+### Documentation
+- Pilot-proof rows 5.3.3 and 5.3.5 (`mfa activate`, `mfa stepup`) and the ADR-126 verifier matrix now record runs on the e2e VM: the MFA code prompts are hidden on a `main` build under a real pty, and the matrix ran Go, OpenSSL, curl, Python, Chromium and Firefox with no client accepting a leaf outside the name constraints. The ADR-061 demo-scenario row records the run and that the scenario's tool-list assertion is out of date.

@@ -574,7 +574,7 @@ Integration (native server, SQLite and kpg Postgres):
 - Renewal with `leaf_lifetime: 2m`, `renew_before: 1m` on a running server: new serial served
   without a restart.
 
-Verifier matrix (pending e2e VM and manual browser runs): name-constraint enforcement and
+Verifier matrix (second run 2027-01-02, see the amendment below; macOS, Safari and Windows still manual): name-constraint enforcement and
 chain building in Go, OpenSSL 3, curl, Chrome, Firefox, Safari/macOS, Windows CryptoAPI, Java,
 Python requests; including the behaviour with the root-only constraints, to confirm the two-level
 design is needed and sufficient. This matrix must pass before `private-ca` becomes the default.
@@ -588,6 +588,15 @@ Safari, Windows CryptoAPI, Python `requests` and macOS `security verify-cert` di
 `private-ca` is not yet the default. Results, method and the list of what did not run:
 [docs/operations/tls-verifier-matrix.md](operations/tls-verifier-matrix.md); rerun with
 `scripts/tls-matrix/run.sh`.
+
+**Amendment 2027-01-02 (verifier matrix, second run on the e2e VM: INCOMPLETE, no FAIL).** 100
+rows passed and none failed or was invalid. Verifiers that ran: Go 1.27.2, OpenSSL 3.5.10,
+curl 8.14.1, Python `ssl` and `requests` 2.32.3, headless Chromium 159 and Firefox 159. Every
+one of them rejected the leaf outside the name constraints (DNS and IP), the extra name and the
+unknown-CA cases, and every layout-B case that should be rejected was rejected, so no client
+enforced less than the others on this Linux VM. Not run: Java (no working JDK on the VM), macOS
+`security verify-cert`, Safari and Windows CryptoAPI; these need a real desktop or another OS, so
+`private-ca` is still not the default.
 
 ## 4. Implementation plan (PRs, each based on main, small)
 
