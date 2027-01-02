@@ -87,6 +87,9 @@ Served at: server `GET /api/v1/admin/scheduler-metrics` (needs `system.write`; N
 | `keyorix_scheduler_last_run_timestamp_seconds` | gauge | `scheduler` | Unix time of the last tick that actually ran (success or failure; not a skip), by scheduler name. |
 | `keyorix_scheduler_last_success_timestamp_seconds` | gauge | `scheduler` | Unix time of the last successful tick, by scheduler name. |
 | `keyorix_single_writer_unattributed_bumps_total` | counter | - | Write-epoch changes no in-process write accounted for; a non-zero value means something else wrote to the fenced tables. |
+| `keyorix_sqlite_integrity_check_duration_seconds` | gauge | - | How long the last periodic SQLite integrity check took. Absent until the first check has run. |
+| `keyorix_sqlite_integrity_check_last_result` | gauge | `outcome` | Outcome of the last finished periodic SQLite integrity check, one series per outcome (passed\|damaged\|gave_up\|error) with value 1 for the last one. Absent until the first check has run. |
+| `keyorix_sqlite_integrity_check_last_run_timestamp_seconds` | gauge | - | Unix time the last periodic SQLite integrity check ended. Absent until the first check has run. |
 
 ## Operator
 

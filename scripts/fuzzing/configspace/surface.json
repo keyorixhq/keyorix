@@ -1325,6 +1325,10 @@
   "type": "bool"
  },
  {
+  "path": "storage.database.integrity_check_interval",
+  "type": "string"
+ },
+ {
   "path": "storage.database.max_idle_conns",
   "type": "int"
  },

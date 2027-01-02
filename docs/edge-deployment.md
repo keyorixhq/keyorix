@@ -170,6 +170,69 @@ What the software cannot do for you:
   journal in every case was not shown; the unit's `RequiresMountsFor=` keeps
   the server stopped while the data volume is not mounted.
 
+### Finding a damaged file
+
+Storage that lies about writes, or simply wears out, can damage pages of the
+SQLite file without anyone noticing until a request reads them. Two checks
+look for that damage before a request runs into it:
+
+- **The server checks itself**, weekly by default
+  (`storage.database.integrity_check_interval`; `0` turns it off). The first
+  check runs one hour after start, never during start-up. It reads the file
+  once first, unless the file is larger than the free memory (the log says
+  which). Then it runs `PRAGMA integrity_check(<table>)` one table at a time,
+  each in its own short read on a separate read-only connection, with a pause
+  between tables. This compares every index with its table. If the WAL grows
+  by more than 64 MB while one table is being read, the check gives up and
+  logs it; that is why the server does not run one whole-file check, which
+  inside a busy server once grew the WAL to 918 MB. A finding is logged, sets
+  `keyorix_sqlite_integrity_check_last_result{outcome="damaged"}` and fires
+  `KeyorixSQLiteIntegrityCheckFailed`. **The server keeps running, and
+  secrets in undamaged pages are still served.** The damage can spread with
+  further writes, so treat the alert as urgent.
+- **`keyorix-server admin validate`** runs the whole-file `PRAGMA
+  integrity_check`. On top of what the server's check covers, it finds pages
+  that belong to nothing (in no table and not on the freelist).
+  `--integrity-only` runs just this check, next to a running server.
+
+What neither does: `integrity_check` finds structural damage (broken page
+links, cells outside their page, indexes that disagree with their table), not
+every changed byte. A flipped bit inside a stored value that leaves the page
+structure intact is not found here. For secrets, decryption then fails, which
+is what a request sees.
+
+How long a check takes depends mostly on whether the file is in memory.
+Measured figures:
+
+| Database | Medium | Step | Time |
+|---|---|---|---|
+| 114 MB | spinning disk, cold | whole-file `integrity_check`, no pre-read | 52–62 s |
+| 114 MB | spinning disk | pre-read, then `integrity_check` | 2.4 s + 1.0–1.2 s |
+| 966 MB | SSD | pre-read, then `integrity_check` | 2.1 s + 14–15 s |
+| 966 MB | SSD | `quick_check` instead | 2.1–2.3 s |
+| not recorded | 7200 rpm disk, cold | whole-file `integrity_check` | 951 s |
+| 1.1 GB | virtual disk (about 55 MB/s), cold | table by table after a pre-read (the server does not pre-read, see below) | 20.6 s + 5.5 s (`audit_events` 5.3 s) |
+| 1.1 GB | same, cold | the server's check: table by table, no pre-read | 2 min 28 s (`audit_events` 2 min 26 s) |
+| 1.1 GB | same, cold, 128 MB memory limit (pre-read skipped) | table by table | 4 min 41 s (`audit_events` 4 min 31 s) |
+| 1.1 GB | same, after the pre-read | whole-file `quick_check` / `integrity_check` | 2.0 s / 5.5 s |
+
+The running server does not pre-read its database file: reading and closing the
+file from a second handle inside the server process drops the process's own
+SQLite file locks on it. Only `admin validate`, whose process has no other
+connection to the file, pre-reads.
+
+The checker's own peak memory was 23–82 MB in those runs. In the 1.1 GB runs
+the process peaked at about 51 MB resident with and without the 128 MB limit
+(no out-of-memory kill, no swap): memory does not grow with the database,
+only the time does. The server
+deliberately runs `integrity_check` rather than the cheaper `quick_check`:
+`quick_check` does not compare indexes with their tables.
+
+If a check fails: stop writing (stop the server), keep a copy of the file
+with its `-wal` and `-shm`, and restore from a backup
+([§6](#6-backup-and-restore)). Do not run VACUUM or REINDEX first: they
+rewrite the file and can destroy what the copy would have kept.
+
 ## 5. Sizing guidance
 
 Qualitative only; measure on your hardware.

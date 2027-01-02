@@ -1,0 +1,1 @@
+internal/storage/sqliteintegrity/tablebytable_test.go	!internal/**	reads no repo file: it damages a throwaway SQLite file under t.TempDir(); "internal" is the dbstat pagetype of a b-tree interior page, not a directory

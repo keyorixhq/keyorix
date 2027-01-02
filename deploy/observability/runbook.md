@@ -125,6 +125,27 @@ reason. Compare against backups and the SIEM copy (`keyorix_siem_forwards_total`
 it keeps alerting until the cause is understood. Design:
 [audit incremental verification](../../docs/specs/audit-incremental-verification.md).
 
+## KeyorixSQLiteIntegrityCheckFailed
+
+**Means.** The periodic check (`storage.database.integrity_check_interval`) ran SQLite's
+`PRAGMA integrity_check` table by table and a table or one of its indexes answered with damage.
+The server keeps running; secrets in undamaged pages are still served.
+**Check.** The server log line `ERROR: SQLite integrity check FAILED in table ...` names the table
+and SQLite's first lines. `keyorix-server admin validate --integrity-only` runs the whole-database
+check next to the running server.
+**Do.** Stop writing if you can: stop the server. Keep a copy of the file with its `-wal` and
+`-shm` before changing anything, then restore from a backup (`keyorix-server admin restore`) and
+check it with `admin validate`. Do not run VACUUM or REINDEX first: they rewrite the file and can
+destroy what the copy would have kept.
+
+## KeyorixSQLiteIntegrityCheckIncomplete
+
+**Means.** The last periodic SQLite integrity check gave up or could not run. It is not a pass.
+**Check.** The server log says why: `gave up ... the WAL grew by more than ...` (writes piled up
+behind the check's read) or `could not run: ...`.
+**Do.** For a give-up, run `keyorix-server admin validate --integrity-only` in a quiet period, or
+wait for the next interval. For an error, fix the cause the log names (file permissions, disk).
+
 ## KeyorixAuditVerifyStateDiscontinuity
 
 **Means.** The persisted audit verification state was deleted, garbled, signed under another key

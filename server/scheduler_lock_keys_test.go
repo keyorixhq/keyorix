@@ -81,5 +81,6 @@ func TestSchedulerLockKeysAreDistinct(t *testing.T) {
 // lockFreeSchedulers are the jobs that deliberately run on every replica without an
 // ADR-039 lock key, with the reason; the count floor above subtracts them.
 var lockFreeSchedulers = map[string]string{
-	"startLicenseClockScheduler": "each replica refreshes its own in-memory licence clock mark; the write is a forward-only compare-and-set (#5820)",
+	"startLicenseClockScheduler":    "each replica refreshes its own in-memory licence clock mark; the write is a forward-only compare-and-set (#5820)",
+	"startSQLiteIntegrityScheduler": "SQLite only, one server process per file; it reads its own file read-only and writes nothing (DB-INTEGRITY-1)",
 }

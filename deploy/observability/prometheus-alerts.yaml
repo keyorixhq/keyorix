@@ -353,6 +353,24 @@ groups:
           description: "Scheduler {{ $labels.scheduler }} has had failed ticks every check for an hour. A skipped tick on a follower replica is not a failure and is not counted here."
           runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixschedulerfailing"
 
+      - alert: KeyorixSQLiteIntegrityCheckFailed
+        expr: max(keyorix_sqlite_integrity_check_last_result{outcome="damaged"}) == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "The periodic SQLite integrity check found the database file damaged"
+          description: "PRAGMA integrity_check reported damage in the SQLite file. The server keeps running and reads of undamaged secrets go on, but the damage can spread with further writes. Stays set until a later check passes."
+          runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixsqliteintegritycheckfailed"
+
+      - alert: KeyorixSQLiteIntegrityCheckIncomplete
+        expr: max(keyorix_sqlite_integrity_check_last_result{outcome=~"gave_up|error"}) == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "The last periodic SQLite integrity check did not finish"
+          description: "The check gave up (the WAL grew past its limit while a table was read) or could not run. It is not a pass: the file has not been checked since the last passing run."
+          runbook_url: "https://github.com/keyorixhq/keyorix/blob/main/deploy/observability/runbook.md#keyorixsqliteintegritycheckincomplete"
+
       - alert: KeyorixSIEMForwardFailures
         expr: sum(increase(keyorix_siem_forwards_total{outcome=~"failed|dropped|spool_corrupt"}[15m])) > 0
         for: 15m

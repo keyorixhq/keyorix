@@ -1,1 +1,1 @@
-internal/config	60	45	baseline 2026-12-27 measured 60 files, 42 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+internal/config	61	45	raised 60 to measured 61 files: sqlite_integrity_check.go validates storage.database.integrity_check_interval beside the other storage config options, and is read by the config loader and validator in this package, so it cannot be a sub-package; no file headroom
