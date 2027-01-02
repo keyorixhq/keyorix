@@ -61,6 +61,7 @@ ProjectMembership	db_table	internal/storage/models	1
 RateLimit	db_table	internal/storage/models	1
 RecoveryKeyRecord	db_table	internal/storage/models	1
 RejectionReasonTemplate	db_table	internal/storage/models	1
+ReplicaPresence	db_table	internal/storage/models	1
 RiskException	db_table	internal/storage/models	1
 Role	db_table	internal/storage/models	1
 RolePermission	db_table	internal/storage/models	1
