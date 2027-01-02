@@ -2,13 +2,14 @@
 // authenticated API requests a replica works on at once, over REST and gRPC
 // together. A request over the limit waits a bounded time for a slot and is
 // otherwise refused before its handler runs; the narrowing and emergency classes
-// (classes.go) are never refused. The HTTP middleware (server/middleware
+// (classes.go) are never refused. Sustained refusals feed readiness.go, which
+// lets /readyz report the replica overloaded. The HTTP middleware (server/middleware
 // Admission) and the gRPC interceptors (server/grpc/interceptors) both ask the
 // one Limiter that For returns for their shared config.
 //
 // What this does not do: it never cancels, times out or otherwise touches an
 // admitted request; it bounds no unauthenticated work (the transports call it
-// only after authentication); it is not cluster-wide.
+// only after authentication); it is not cluster-wide (only readiness.go's cap is).
 package admission
 
 import (
@@ -54,6 +55,7 @@ type Limiter struct {
 	maxWaiting int64
 	waiting    atomic.Int64
 	retryAfter int
+	readiness  *Readiness
 }
 
 // New builds a Limiter from a validated, enabled config; it returns nil for a
@@ -69,6 +71,7 @@ func New(cfg config.AdmissionConfig) *Limiter {
 		maxWaiting: int64(cfg.GetMaxWaiting()),
 		retryAfter: cfg.GetRetryAfterSeconds(),
 	}
+	l.readiness = NewReadiness(time.Now, l.normalInFlight, nil)
 	limitGauge.WithLabelValues(string(Normal)).Set(float64(cap(l.slots)))
 	limitGauge.WithLabelValues(string(Export)).Set(float64(cap(l.exports)))
 	return l
@@ -88,6 +91,19 @@ func For(cfg *config.AdmissionConfig) *Limiter {
 	}
 	v, _ := shared.LoadOrStore(cfg, New(*cfg))
 	return v.(*Limiter)
+}
+
+// Readiness is the limiter's /readyz overload state; nil for a nil Limiter.
+func (l *Limiter) Readiness() *Readiness {
+	if l == nil {
+		return nil
+	}
+	return l.readiness
+}
+
+// normalInFlight is the normal slots in use and the limit, for readiness's exit rule.
+func (l *Limiter) normalInFlight() (n, limit int) {
+	return len(l.slots), cap(l.slots)
 }
 
 // RetryAfterSeconds is the Retry-After value a refusal carries.
@@ -135,6 +151,7 @@ func (l *Limiter) Admit(ctx context.Context, tr Transport, class Class) (release
 		return nil, r
 	}
 	waitSeconds.WithLabelValues("admitted").Observe(time.Since(start).Seconds())
+	l.readiness.Record(false)
 	inFlight.WithLabelValues(string(class)).Inc()
 	return once(func() {
 		<-l.slots
@@ -148,6 +165,7 @@ func (l *Limiter) Admit(ctx context.Context, tr Transport, class Class) (release
 func (l *Limiter) refuse(tr Transport, class Class, r Reason, start time.Time) {
 	waitSeconds.WithLabelValues("refused").Observe(time.Since(start).Seconds())
 	refusedTotal.WithLabelValues(string(tr), string(class), string(r)).Inc()
+	l.readiness.Record(true)
 }
 
 // acquire takes one slot of ch, waiting until deadline (or the request's own
