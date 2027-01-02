@@ -8,8 +8,8 @@ through your OIDC identity provider (IdP)". For SAML 2.0 see
 **How this page was checked.** Every step below was run on a Keyorix server built from
 `main` (SQLite) against a throwaway OIDC provider on loopback, driven with curl. The
 refusal texts in the tables are copied from those runs. The administrator-tier refusal,
-group and role mapping, and SCIM offboarding (below) were run the same way on SQLite; all
-but SCIM offboarding were repeated on PostgreSQL. Two things were **not verified against a real IdP**: the claims your IdP
+group and role mapping, SCIM offboarding and the suspended-account refusal (below) were run
+the same way on SQLite; all but those two were repeated on PostgreSQL. Two things were **not verified against a real IdP**: the claims your IdP
 sends (`email`, `email_verified`, `groups`) and the browser rendering of the page the user
 lands on, which needs the web UI build. Steps that need your IdP's own console say so.
 
@@ -226,8 +226,15 @@ Run against a provider with `group_sync: true`, `groups_claim: groups`,
   bound yet) and is deactivated or suspended is not bound by its email at all: the
   sign-in is refused with `no Keyorix account matches this SSO identity`, the same text
   as an unknown address, and audited as `auth.sso_login_refused` (reason
-  `account_not_active`). This case is covered by the core tests with a mock IdP; the
-  server walk above did not run it.
+  `account_not_active`). Run on SQLite with a loopback mock IdP: a suspended user whose
+  email matched a verified IdP email got `/sso/complete#error=no+Keyorix+account+matches+this+SSO+identity`,
+  exactly what an unknown verified email got. The audit row read "SSO login via provider
+  mock refused for existing user 2: account_not_active; the identity was not linked by its
+  verified email because the account may not sign in (suspended, deactivated or
+  login-blocked)". No `auth.sso_linked` row was written and the user's `external_id`
+  stayed empty. An active, never-linked user with the same kind of email was bound
+  (`auth.sso_linked`, "first federation"); once that user was suspended, the next
+  sign-in through the now-linked identity got the generic internal-error text.
 
 Not run here: a real SCIM client (Entra ID or Okta provisioning). SCIM `PUT` and `DELETE`,
 re-activation, and what happens to every credential the user held (sessions, PAT, step-up
