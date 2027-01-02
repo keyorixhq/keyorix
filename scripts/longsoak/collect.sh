@@ -57,7 +57,10 @@ header() {
 # scrape failed, so a gap is visible and never read as zero).
 metrics() {
 	local body
-	if ! body=$(curl -fsS --max-time 10 --cacert "$KXC_CA" -H "Authorization: Bearer $(cat "$KXC_METRICS_TOKEN")" "$KXC_METRICS_URL"); then
+	# The token goes to curl on stdin (printf is a builtin), never on its
+	# command line, where any local user could read it.
+	if ! body=$(printf 'header = "Authorization: Bearer %s"\n' "$(<"$KXC_METRICS_TOKEN")" |
+		curl -fsS --max-time 10 --cacert "$KXC_CA" -K - "$KXC_METRICS_URL"); then
 		local n=$((5 + 5 + ${#BUCKETS[@]} + 4)) i out=""
 		for ((i = 0; i < n; i++)); do out+=$'\t-'; done
 		printf '%s' "${out:1}"
@@ -100,7 +103,7 @@ psql_val() { "${PSQL[@]}" -XAtqc "$1" 2>/dev/null || echo "-"; }
 sample() {
 	local ts pid rss=- thr=- fds=- cpu=- pgrss=0
 	ts=$(date +%s)
-	pid=$(systemctl show -p MainPID --value "$KXC_UNIT" 2>/dev/null || echo 0)
+	pid=$(systemctl show -P MainPID "$KXC_UNIT" 2>/dev/null || echo 0)
 	if [[ $pid != 0 && -r /proc/$pid/status ]]; then
 		rss=$(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status")
 		thr=$(awk '/^Threads:/ {print $2}' "/proc/$pid/status")
@@ -164,13 +167,13 @@ stop_all() {
 [[ -s $TSV ]] || header >"$TSV"
 log "sampling $KXC_UNIT every ${INTERVAL}s into $KXC_OUT (stop below ${STOP_PCT}% free disk)"
 last=$(date +%s)
-restarts0=$(systemctl show -p NRestarts --value "$KXC_UNIT")
+restarts0=$(systemctl show -P NRestarts "$KXC_UNIT")
 while :; do
 	now=$(date +%s)
 	free=$(sample)
 	journal_events "$last" "$now"
 	last=$now
-	restarts=$(systemctl show -p NRestarts --value "$KXC_UNIT")
+	restarts=$(systemctl show -P NRestarts "$KXC_UNIT")
 	if [[ -e $KXC_OUT/STOPPED ]]; then
 		log "stopped earlier ($(cat "$KXC_OUT/STOPPED")); still sampling, not restarting anything"
 	elif ((free < STOP_PCT)); then

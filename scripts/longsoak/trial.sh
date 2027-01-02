@@ -105,7 +105,7 @@ down() {
 # cpu_ns NAME prints the CPU time used so far by the server and its database.
 cpu_ns() {
 	local name=$1 s cid p
-	s=$(systemctl show -p CPUUsageNSec --value "kxsoak-$name.service")
+	s=$(systemctl show -P CPUUsageNSec "kxsoak-$name.service")
 	cid=$(sudo docker inspect -f '{{.Id}}' "kxsoak-pg-$name")
 	p=$(sudo awk '/^usage_usec/ {print $2 * 1000}' "/sys/fs/cgroup/system.slice/docker-$cid.scope/cpu.stat")
 	echo $((s + p))
