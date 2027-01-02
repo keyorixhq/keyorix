@@ -1,1 +1,1 @@
-server	78	3	baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+server	79	3	raised 78 -> 79 2027-01-02 (#6543): one new start-up step file, server/wire_sso_default_role.go (SSO-DEFAULT-ROLE-REFUSE-1); measured 79 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
