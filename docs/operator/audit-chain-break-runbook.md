@@ -627,6 +627,30 @@ the purge if the chain is sound (section 1); a break it repeats on a quiet datab
 The offline `keyorix-server admin verify-audit` is not affected on the configured database:
 it holds the exclusive admin lock, so no server (and no purge) runs alongside it.
 
+**g. The database is behind its host witness at start (SQLite).** The server compares the
+database with `.audit-highwater-witness` before it serves anything and at every checkpoint write.
+A reason `the host's high-water witness file ... certifies N events through #X, the database only
+M through #Y` (or `... now has a different hash`, or `... accepted audit loss(es) ...`) means
+the database holds less than it had when the witness was last written. Two causes look the same:
+an older copy of the database put back (section 4e: a sanctioned `admin restore --allow-rollback`
+resets the witness and never reads this way), or committed transactions lost when SQLite could
+not replay a damaged write-ahead log after a crash or power cut (it stops at the first bad frame
+and drops everything after it without an error). The server keeps running and serving; BROKEN
+does not refuse requests. What to do:
+
+- Keep the evidence (section 6) before any restart, including the `-wal`/`-shm` files if any are
+  left and the witness file.
+- Do not trust revocations, deletions, suspensions and role changes made since the checkpoint
+  the witness was written at (its head event id is in the reason): compare the trail with your
+  SIEM copy or the audit anchors (`admin verify-audit --anchor-dir`) and re-apply what is
+  missing.
+- Rotate the credentials and secrets those changes were meant to protect.
+- Check the disk (`smartctl`, kernel log) before trusting the host again.
+- The failure is sticky. A clean full verification does not clear it while the witness still
+  certifies more than the database (a rolled-back database walks clean); it clears once the
+  witness agrees again: after `admin audit accept-loss` records the loss, or after a sanctioned
+  `admin restore --allow-rollback` resets the witness.
+
 ## 5. Tampering or crash-truncation
 
 A verifier proves *what kind* of evidence is there, not who caused it.
@@ -1071,7 +1095,7 @@ after the break is not notarised: decide soon.
   |---|---|---|
   | Part way through a completed acceptance (record and event kept, later rows cut) | Detected if any row certified after the seal is gone: the witness, signed under the seal, certifies it and the resume is refused. Rows written after the last checkpoint were never certified and are not detected | Not detected by the database: it reads as an acceptance that stopped part way. The plan offers to resume it, but nothing is written until you name its record with `--resume-seal <digest>` (the digest is in the plan, run without `--confirm`, and in the error of a run that stopped part way), so read the plan's "recorded ... by ..." line first. A digest from an error you did not see yourself proves nothing |
   | Before a completed acceptance (record and event gone) | Detected: the witness is signed under a seal list the database no longer holds and the plan is refused as a rollback | Not detected: it reads as a fresh, unsealed loss, and a new acceptance would record it again |
-  | Before the last checkpoint, no acceptance involved | Not raised by the running server, which does not read the witness (only `admin restore` and `accept-loss` do). `accept-loss` counts the witness, so naming its missing head as a truncation measures and records the cut rows | Not detected |
+  | Before the last checkpoint, no acceptance involved | Raised by the server when it starts and again at each checkpoint write: a `SECURITY: audit high-water at start: ...` (or checkpoint) line, a verification failure with source `witness`, status BROKEN (section 4g). `accept-loss` counts the witness, so naming its missing head as a truncation measures and records the cut rows | Not detected |
 
   The witness only helps while it is intact: an absent witness is treated as none (it cannot be
   told apart from an install that never wrote one), and a host snapshot that restores the data

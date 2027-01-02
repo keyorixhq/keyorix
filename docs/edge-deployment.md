@@ -115,6 +115,14 @@ With `strict` (always on SQLite):
   verify-audit` after any unclean shutdown you care about.
 - SQLite in WAL mode recovers on the next open; there is no manual repair
   step.
+- A write-ahead log damaged on the disk (a bad sector, a flipped bit) is
+  different: SQLite stops replaying at the first frame whose checksum fails
+  and silently drops every transaction after it, including ones that had
+  committed. If the audit checkpoint the server last wrote certifies events
+  that are gone, the start reads the trail as `BROKEN` with a `SECURITY` line
+  (the server still starts and serves); changes made after the last checkpoint
+  are not covered. Treat revocations, deletions and role changes since then
+  as unproven until compared with your SIEM copy or audit anchors.
 
 How this is tested, and what that does not cover:
 
@@ -479,7 +487,9 @@ the table above.
   exercises exactly this.
 - **Never delete or move the `-wal` file of a database that was not closed
   cleanly.** Committed transactions can exist only in the log; removing it
-  loses them. Copying the database file alone is not a backup; use
+  loses them. If the server reports the audit trail `BROKEN` at start
+  after a power cut, follow the [audit-chain-break
+  runbook](operator/audit-chain-break-runbook.md) before anything else. Copying the database file alone is not a backup; use
   `admin backup` ([§6](#6-backup-and-restore)).
 - Limit: this is a process-kill result. A power-cut run on a device that drops
   unsynced writes has not been done ([§4](#4-power-loss-what-to-expect)).
