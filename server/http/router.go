@@ -246,9 +246,9 @@ func NewRouter(cfg *config.Config, coreService *core.KeyorixCore) (http.Handler,
 	// see server/http/handlers/version.go's VersionInfo doc comment for why.
 	r.Get("/api/v1/version", handlers.MakeVersionHandler())
 
-	// Readiness probe — verifies the database is reachable before routing traffic to
-	// this replica. Unauthenticated, like /health (k8s probes are unauthenticated).
-	r.Get("/readyz", handlers.ReadinessCheck(coreService))
+	// Readiness probe — database reachable and, with server.admission on, not overloaded
+	// (ADR-142 section 8). Unauthenticated, like /health (k8s probes are unauthenticated).
+	r.Get("/readyz", handlers.ReadinessCheck(coreService, handlers.AdmissionOverloaded(&cfg.Server.Admission)))
 
 	// Prometheus metrics. When server.http.metrics_token (or metrics_token_file,
 	// which `keyorix-server admin init` generates at 0600) is set, require a

@@ -80,6 +80,7 @@ No gap was found, so no fix and no security-closures row.**
 | `server/scheduler_recover_admin_alert.go:30` (`lockedRun`) | INFRA | n/a: background job | n/a |
 | `server/scheduler_retention_purge.go:30` (`lockedRun`) | INFRA | n/a: background job | n/a |
 | `server/scheduler_rotation_reminder.go:27` (`lockedRun`) | INFRA | n/a: background job | n/a |
+| `server/admission_readiness.go:32` (DB handle for the readiness presence row) | INFRA | n/a: boot-time wiring | n/a |
 | `server/schema_floor_watch.go:64` (DB handle) | INFRA | n/a: boot/background watcher | n/a |
 | `server/schema_floor_watch.go:66` (log of the storage type) | INFRA | n/a: boot/background watcher | n/a |
 | `server/shutdown.go:113` (`closeStorageOnShutdown`) | INFRA | n/a: process exit | n/a |
