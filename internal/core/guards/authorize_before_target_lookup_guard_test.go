@@ -380,6 +380,9 @@ func checkOracleRegistry(found []string, proofs map[string]oracleProof, notSwept
 
 // testFuncExists reports whether a func named proof.test is declared in a _test.go file
 // directly in root/proof.pkg.
+//
+// dir-listing-ok: lists the _test.go files of the package a registry row names (which
+// may be internal/core itself, where the proving test lives), not core source files.
 func testFuncExists(root string, proof oracleProof) bool {
 	dir := filepath.Join(root, filepath.FromSlash(proof.pkg))
 	entries, err := os.ReadDir(dir)
