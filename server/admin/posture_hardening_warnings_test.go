@@ -33,7 +33,7 @@ func TestHardeningWarnings_SafeConfigIsQuiet(t *testing.T) {
 }
 
 func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
-	short := 6
+	short, none, off := 6, 0, false
 	for _, tc := range []struct {
 		name   string
 		mutate func(*config.Config)
@@ -41,6 +41,8 @@ func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
 		fix    string
 	}{
 		{"password floor", func(c *config.Config) { c.PasswordPolicy.MinLength = &short }, "password_policy.min_length is 6", "raise it"},
+		{"no password history", func(c *config.Config) { c.PasswordPolicy.HistoryCount = &none }, "password_policy.history_count is 0", "set it to 5"},
+		{"personal info accepted", func(c *config.Config) { c.PasswordPolicy.RejectPersonalInfo = &off }, "password_policy.reject_personal_info is off", "set it to true"},
 		{"development CORS", func(c *config.Config) { c.Environment = "development" }, "environment: development", "set environment: production"},
 		{"non-loopback bind", func(c *config.Config) {
 			c.Server.HTTP.Enabled = true

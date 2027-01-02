@@ -37,6 +37,13 @@ func warnPasswordPolicyFloor(cfg *config.Config, report *postureReport) {
 	if !r.RejectCommonPasswords {
 		report.warn("password_policy.reject_common_passwords is off: remove it or set it to true to refuse common passwords")
 	}
+	if !r.RejectPersonalInfo {
+		report.warn("password_policy.reject_personal_info is off: passwords containing the user name or e-mail are accepted; remove it or set it to true")
+	}
+	if r.HistoryCount <= 0 {
+		report.warn(fmt.Sprintf("password_policy.history_count is %d: users can reuse their previous passwords; set it to %d (the built-in default) or more",
+			r.HistoryCount, rules.DefaultPasswordPolicy().HistoryCount))
+	}
 }
 
 func warnDevelopmentCORS(cfg *config.Config, report *postureReport) {
