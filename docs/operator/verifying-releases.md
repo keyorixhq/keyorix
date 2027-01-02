@@ -85,11 +85,14 @@ flags), `--trusted-root FILE` (the Sigstore `trusted_root.json` that cosign uses
 bundle check, see below), `--require-bundle` (the RC-gate mode: the bundle check must
 PASS, see below). `scripts/release/verify-release.sh --help` lists all of them.
 
-A release after v0.97.0 has 33 assets: the 32 of earlier releases plus
-`checksums.txt.sigstore.json`. `release.assets` accepts both shapes and says which one it
-saw. A 32-asset release (v0.97.0 and earlier) reports `release.signature.bundle` as SKIP
-("a release made before the bundle"), not PASS. That SKIP is covered by `--allow-skip`,
-because `release.signature.cosign` still checks the signer through `.sig`/`.pem`.
+A release after v0.97.0 (v0.97.1, v0.98.0-rc.1, v1.0.0, ...) has 33 assets: the 32 of
+earlier releases plus `checksums.txt.sigstore.json`, and the script requires all 33. If the
+bundle is missing, `release.assets` and `release.signature.bundle` both FAIL, with or
+without `--require-bundle` and `--allow-skip`: a release that lacks it is incomplete, not
+old. Only v0.97.0 and earlier (and v0.97.0 release candidates) have 32 assets; for them
+`release.signature.bundle` is a SKIP ("a release made before the bundle"), not PASS. That
+SKIP is covered by `--allow-skip`, because `release.signature.cosign` still checks the
+signer through `.sig`/`.pem`. A tag that is not `vX.Y.Z[-prerelease]` is refused.
 
 `--skip-binaries` together with `--assets-dir DIR` is the air-gapped transfer of the signed
 files and SBOMs without the binaries: `release.assets` passes with the 14 binaries absent
@@ -138,6 +141,8 @@ release scripts and the CLI do the same: they read the file once).
 network access to the Sigstore services (trust root and transparency log); see the
 air-gapped section for what you can do without.
 
+For a release after v0.97.0 (33 assets) also run the bundle check below: it is part of
+verifying `checksums.txt` (step 1), and a release without the bundle is incomplete.
 `checksums.txt.sigstore.json` is the Sigstore bundle of the same signing run (signature,
 certificate and the Rekor entry with its inclusion proof).
 `verify-release.sh` checks it as `release.signature.bundle` with the same identity and
@@ -170,12 +175,14 @@ which an isolated host cannot reach. `verify-release.sh` reads the cosign versio
 older cosign it reports `release.signature.bundle` as SKIP with the reason and the command
 to run elsewhere, and does not attempt the check. cosign 3 covers every check.
 
-**RC gate: `--require-bundle`.** Without the flag, a missing bundle (a release made
-before the bundle), no cosign or a cosign too old for the bundle is a SKIP. With
-`--require-bundle` each of these is a FAIL (exit 1), so a candidate is signed off only
-with a verified bundle. The flag changes nothing else. `scripts/release/rc-gate.sh` does
-not pass it yet. Setting `RC_GATE_VERIFY_ARGS` does not help: the gate counts that
-variable as a test hook, and a result made with it is not eligible for sign-off.
+**RC gate: `--require-bundle`.** Without the flag, no cosign or a cosign too old for the
+bundle is a SKIP (a missing bundle is a SKIP only for v0.97.0 and earlier; after v0.97.0 it
+is always a FAIL). With `--require-bundle` each of these is a FAIL (exit 1), so a
+candidate is signed off only with a verified bundle. The flag changes nothing else.
+`scripts/release/rc-gate.sh` passes it by default for every candidate after v0.97.0 and
+downloads the bundle with the candidate. Setting `RC_GATE_VERIFY_ARGS` is not a way to
+sign off: the gate counts that variable as a test hook, and a result made with it is not
+eligible for sign-off.
 
 **2. Binary provenance (which workflow run built it, from which commit).**
 
