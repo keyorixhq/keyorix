@@ -120,8 +120,8 @@ func kinSeeds() []kinSeed {
 		{[]byte(`{"type":"string","pattern":"\\p{Foo}"}`), []byte(`"x"`)},
 		{[]byte(`{"type":"string","pattern":"\\p{Greek}+"}`), []byte(`"x"`)},
 	}
-	// nested-to-depth hostile class with a FAILING instance (see kinDeepNestSeeds).
-	seeds = append(seeds, kinDeepNestSeeds()...)
+	// nested-to-depth hostile class with a FAILING instance (see kinDeepNestFuzzSeeds).
+	seeds = append(seeds, kinDeepNestFuzzSeeds()...)
 	return seeds
 }
 

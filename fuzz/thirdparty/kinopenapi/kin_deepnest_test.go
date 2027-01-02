@@ -62,6 +62,21 @@ func kinDeepNestSeeds() []kinSeed {
 	}
 }
 
+// kinDeepNestFuzzSeeds is what FuzzOpenAPISchemaBoundedWork seeds with. The bound-depth
+// seeds of kinDeepNestSeeds take over a second each on a quiet machine (the cost grows
+// with the square of the depth) and ten on a loaded CI leg, which trips the O-KIN-2b wall
+// (superlinearWall) on machine load alone. The budget at the bound is still checked,
+// without a wall, by TestKinDeepNestFailingInstanceWithinBudget and the calibration.
+func kinDeepNestFuzzSeeds() []kinSeed {
+	six := []byte(`6`)
+	return []kinSeed{
+		{nestedComposition("allOf", 16), six},
+		{nestedComposition("allOf", 64), six},
+		{nestedComposition("allOf", 128), six},
+		{nestedComposition("oneOf", 128), six},
+	}
+}
+
 // kinCompositionDepth is the deepest chain of schema levels below s (allOf, anyOf,
 // oneOf, not, items, properties, additionalProperties), read from the DECODED schema.
 // Bytes that decode to a non-schema value (enum, default, example, x- extensions, string
