@@ -1,0 +1,95 @@
+name: Upgrade drill and mixed-version tests (nightly)
+
+# Proves every night that an upgrade and the way back work, against the newest PUBLISHED release:
+#   - scripts/drills/upgrade.sh, SQLite and PostgreSQL: the latest release's data boots under main,
+#     the old binary is REFUSED on the upgraded database, and the pre-upgrade backup restores into
+#     the old binary (docs/operator/upgrade-rollback.md 4B). The refusal is required, so a floor
+#     that stops refusing turns this red.
+#   - the mixed-version tests (build tag e2e), which no other job runs: a real older binary next to
+#     the current one on one PostgreSQL database (TestMixedVersion_RollingUpgrade_Postgres,
+#     TestMixedVersion_V097RefusesAuditedChanges_Postgres).
+#
+# It reports and blocks nothing: it is not a pull-request or merge-queue check. Every step runs
+# even when an earlier one failed, so one red night names every broken leg. Failure alerting is one
+# issue per workflow (scripts/ci/failure-issue.sh): opened on the first red night, commented on
+# each later one, closed by the next green one.
+on:
+  schedule:
+    # 08:59 UTC nightly, off the round minute, clear of this repo's other nightly cron slots
+    # (nearest: 08:43 openapi-strict-nightly, 09:17 trivy).
+    - cron: '59 8 * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: upgrade-drill-nightly
+  cancel-in-progress: false
+
+jobs:
+  upgrade-drill:
+    runs-on: ubuntu-24.04
+    # about 3 min per drill, 2 min for the mixed-version tests, 3 min of builds: a hang is cut at 45
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: keyorix
+          POSTGRES_PASSWORD: keyorix-e2e
+          POSTGRES_DB: keyorix
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PGPASSWORD: keyorix-e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # a drill needs an EMPTY database and never creates or drops one
+      - name: Empty database for the PostgreSQL drill
+        run: |
+          psql -h localhost -U keyorix -d keyorix -c 'CREATE DATABASE upgrade_drill'
+          printf 'postgres://keyorix:keyorix-e2e@localhost:5432/upgrade_drill?sslmode=disable\n' > "$RUNNER_TEMP/dsn-upgrade.txt"
+
+      - name: Upgrade drill, latest release to main (SQLite)
+        env:
+          DRILL_OLD_RELEASE: latest
+        run: scripts/drills/upgrade.sh
+
+      - name: Upgrade drill, latest release to main (PostgreSQL)
+        if: ${{ !cancelled() }}
+        env:
+          DRILL_OLD_RELEASE: latest
+          DRILL_BACKEND: postgres
+          DRILL_PG_DSN_FILE: ${{ runner.temp }}/dsn-upgrade.txt
+        run: scripts/drills/upgrade.sh
+
+      # each test creates its own database on this server and downloads v0.96.3 / v0.97.0 from the
+      # release assets
+      - name: Mixed-version tests (old release next to main, PostgreSQL)
+        if: ${{ !cancelled() }}
+        env:
+          KEYORIX_TEST_PG_DSN: "host=localhost port=5432 dbname=keyorix user=keyorix sslmode=disable password=keyorix-e2e"
+        run: go test -tags e2e ./scripts/e2e -run '^TestMixedVersion_' -count=1 -v -timeout 20m
+
+      - name: Open, update or close the alert issue
+        # only runs on main: a manual dispatch on a feature branch must not open or close the main issue
+        if: ${{ always() && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ (job.status == 'failure' || job.status == 'cancelled') && 'failure' || 'success' }}
+        run: ./scripts/ci/failure-issue.sh "$OUTCOME" "Nightly upgrade drill is failing"
