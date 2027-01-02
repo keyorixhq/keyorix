@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
-	"math/rand/v2"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- seeded, reproducible request sequence and test data; no secret is derived from it
 	"net/http"
 	"os"
 	"os/signal"
@@ -443,11 +443,12 @@ func (l *lane) run(ctx context.Context) {
 // deletedMark is the ledger value of a delete.
 const deletedMark = "<deleted>"
 
-// ledgerLine: unix_ms lane seq op secret_id secret_name phase value_hash http_code.
+// ledgerLine: unix_ms lane seq op secret_id secret_name phase value_hash http_code run.
 // The id of a create is known only from its answer; the name lets verify find
-// a create whose answer was lost.
+// a create whose answer was lost. The run tag keeps (lane, seq) unique when a
+// restarted generator appends to the same ledger.
 func (t *target) ledgerLine(l *lane, op string, id int64, sname, phase, val string, code int) {
-	t.ledger.write(fmt.Sprintf("%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%d", time.Now().UnixMilli(), l.id, l.seq, op, id, sname, phase, valueHash(val), code))
+	t.ledger.write(fmt.Sprintf("%d\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%d\t%s", time.Now().UnixMilli(), l.id, l.seq, op, id, sname, phase, valueHash(val), code, t.runTag))
 }
 
 func valueHash(v string) string {

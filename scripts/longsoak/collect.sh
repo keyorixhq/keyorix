@@ -105,10 +105,15 @@ sample() {
 	ts=$(date +%s)
 	pid=$(systemctl show -P MainPID "$KXC_UNIT" 2>/dev/null || echo 0)
 	if [[ $pid != 0 && -r /proc/$pid/status ]]; then
-		rss=$(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status")
-		thr=$(awk '/^Threads:/ {print $2}' "/proc/$pid/status")
+		# the server may exit between the -r test and these reads: that is the
+		# moment of a crash, and the collector must survive it
+		rss=$(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status" 2>/dev/null || echo -)
+		thr=$(awk '/^Threads:/ {print $2}' "/proc/$pid/status" 2>/dev/null || echo -)
 		fds=$(find "/proc/$pid/fd" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
-		cpu=$(awk '{print $14 + $15}' "/proc/$pid/stat")
+		cpu=$(awk '{print $14 + $15}' "/proc/$pid/stat" 2>/dev/null || echo -)
+		[[ -n $rss ]] || rss=-
+		[[ -n $thr ]] || thr=-
+		[[ -n $cpu ]] || cpu=-
 	fi
 	# PostgreSQL resident memory: the processes named postgres on this host,
 	# optionally only those in one cgroup (one database container of several).
@@ -134,7 +139,11 @@ sample() {
 	tot=0
 	for p in "${cpuline[@]:1:8}"; do tot=$((tot + p)); done
 	steal=${cpuline[8]}
-	read -r dfa dfp < <(df -Pk "$DATA_DIR" | awk 'NR == 2 { print $4, int(100 * $4 / $2) }')
+	read -r dfa dfp < <(df -Pk "$DATA_DIR" 2>/dev/null | awk 'NR == 2 { print $4, int(100 * $4 / $2) }') || true
+	if [[ ! ${dfp:-} =~ ^[0-9]+$ ]]; then
+		log "df $DATA_DIR gave no usable free share (${dfp:-empty}); not checking the disk stop condition this sample"
+		dfa=- dfp=-
+	fi
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
 		"$ts" "$rss" "$thr" "$fds" "$cpu" "$m" "$db" "$pgrss" "$memav" "$tot" "$steal" "$dfa" "$dfp" >>"$TSV"
 	echo "$dfp"
@@ -167,7 +176,14 @@ stop_all() {
 [[ -s $TSV ]] || header >"$TSV"
 log "sampling $KXC_UNIT every ${INTERVAL}s into $KXC_OUT (stop below ${STOP_PCT}% free disk)"
 last=$(date +%s)
-restarts0=$(systemctl show -P NRestarts "$KXC_UNIT")
+# The restart baseline is taken once and kept, so a restart that happened while
+# the collector itself was down is still seen after it comes back.
+if [[ -s $KXC_OUT/restarts0 ]]; then
+	restarts0=$(<"$KXC_OUT/restarts0")
+else
+	restarts0=$(systemctl show -P NRestarts "$KXC_UNIT")
+	printf '%s\n' "$restarts0" >"$KXC_OUT/restarts0"
+fi
 while :; do
 	now=$(date +%s)
 	free=$(sample)
@@ -176,7 +192,7 @@ while :; do
 	restarts=$(systemctl show -P NRestarts "$KXC_UNIT")
 	if [[ -e $KXC_OUT/STOPPED ]]; then
 		log "stopped earlier ($(cat "$KXC_OUT/STOPPED")); still sampling, not restarting anything"
-	elif ((free < STOP_PCT)); then
+	elif [[ $free =~ ^[0-9]+$ ]] && ((free < STOP_PCT)); then
 		stop_all "disk free ${free}% < ${STOP_PCT}% on $DATA_DIR"
 	elif ((restarts > restarts0)) || ! systemctl is-active -q "$KXC_UNIT"; then
 		# The shipped unit restarts a crashed server after 30 s (Restart=always);

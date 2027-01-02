@@ -82,6 +82,12 @@ as the `keyorix` user), written to `/etc/sysctl.d/60-keyorix-soak.conf`. The
 audit checkpoint interval is `KXI_CHECKPOINT` (default 24h, the product default).
 Audit is never turned off.
 
+The server listens on 0.0.0.0:443 (and gRPC on 9090, the configuration
+default), with `require_mfa: false` and unattended upgrades off for the two
+weeks. The admin password is random and the host should be dedicated; allow
+inbound traffic only from the generator's address (host firewall or security
+group).
+
 Changes to the generated configuration, each checked after the edit: listen
 port and host, the PostgreSQL DSN, `require_mfa: false` for the soak admin
 (a soak cannot answer TOTP prompts for two weeks), and `audit_checkpoints.schedule`.
@@ -110,7 +116,9 @@ kxsoak load -target light=light.json@1 -target heavy=heavy.json@<rate> \
   `NAME/ledger.tsv` before and after it is sent. A write whose answer was lost
   is recorded **unknown**; `verify` resolves it to present or absent, and a
   value that is neither the old nor the new one fails the run (never
-  half-written).
+  half-written). Each ledger line carries the run tag, so a generator restarted
+  into the same `-out` keeps the writes of both runs apart and `verify` checks
+  them all.
 - **A lost connection is survived:** a request that fails on the network is
   logged and the schedule goes on. A `/health` round that fails on every target
   at once is a break of the generator's own network (`breaks.tsv`) and is kept
@@ -239,6 +247,10 @@ KXT_ROOT=/var/tmp/soak-trial KXT_BIN=./keyorix-server KXT_KXSOAK=./kxsoak \
 # copy $KXT_ROOT off the machine, then:
 scripts/longsoak/trial.sh cleanup
 ```
+
+The trial makes its PostgreSQL socket directory world-writable (`0777`) and
+uses `trust` authentication, so any local user of the machine gets database
+superuser: run it only on a throwaway machine.
 
 It needs passwordless sudo, docker and systemd. It checks the free disk, creates
 a fixed-size loop-mounted file system for everything (the size limit is real,

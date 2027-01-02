@@ -40,22 +40,28 @@ type secretExpect struct {
 	touched  bool
 }
 
-// parseLedger joins intent and result lines per (lane, seq), in lane order.
+// parseLedger joins intent and result lines per (run, lane, seq), in ledger
+// order. The run is part of the key because a generator restarted into the
+// same -out directory appends to the ledger and counts seq from 1 again.
 func parseLedger(r io.Reader) ([]*write, error) {
-	byKey := map[[2]int]*write{}
+	type key struct {
+		run       string
+		lane, seq int
+	}
+	byKey := map[key]*write{}
 	var order []*write
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for n := 1; sc.Scan(); n++ {
 		f := strings.Split(sc.Text(), "\t")
-		if len(f) != 9 {
-			return nil, fmt.Errorf("ledger line %d: %d fields, want 9", n, len(f))
+		if len(f) != 10 {
+			return nil, fmt.Errorf("ledger line %d: %d fields, want 10", n, len(f))
 		}
 		lane, _ := strconv.Atoi(f[1])
 		seq, _ := strconv.Atoi(f[2])
 		id, _ := strconv.ParseInt(f[4], 10, 64)
 		code, _ := strconv.Atoi(f[8])
-		k := [2]int{lane, seq}
+		k := key{run: f[9], lane: lane, seq: seq}
 		w := byKey[k]
 		if w == nil {
 			w = &write{lane: lane, seq: seq, op: f[3], name: f[5], phase: "intent", hash: f[7]}
@@ -326,6 +332,9 @@ func unexplainedErrors(dir string) []string {
 	return out
 }
 
+// fullRewalkDeadline bounds the wait for the server's full re-walk job.
+const fullRewalkDeadline = 2 * time.Hour
+
 // auditVerdict asks for the incremental verdict and, with full, runs a whole
 // re-walk as the server's background job and waits for its result.
 func auditVerdict(a *api, full bool) ([]string, error) {
@@ -347,14 +356,29 @@ func auditVerdict(a *api, full bool) ([]string, error) {
 	if !full {
 		return lines, nil
 	}
+	// A server without a signing key answers ?full=true with the plain report
+	// and no job: that report is the full verdict.
 	var job struct {
-		JobID string `json:"job_id"`
+		JobID   string `json:"job_id"`
+		Valid   bool   `json:"valid"`
+		Status  string `json:"status"`
+		Chained int64  `json:"chained_events"`
 	}
 	if err := a.call("GET", "/api/v1/audit/verify?full=true", nil, &job); err != nil {
 		return lines, err
 	}
+	if job.JobID == "" {
+		lines = append(lines, fmt.Sprintf("full: no job (plain report) status=%s valid=%t chained_events=%d", job.Status, job.Valid, job.Chained))
+		if !job.Valid {
+			return lines, fmt.Errorf("full re-walk verdict %s", job.Status)
+		}
+		return lines, nil
+	}
 	start := time.Now()
 	for {
+		if time.Since(start) > fullRewalkDeadline {
+			return lines, fmt.Errorf("full re-walk did not finish within %s", fullRewalkDeadline)
+		}
 		time.Sleep(5 * time.Second)
 		var j struct {
 			State  string `json:"state"`

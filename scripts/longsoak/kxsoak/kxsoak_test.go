@@ -18,19 +18,19 @@ func ledgerOf(lines ...string) string { return strings.Join(lines, "\n") + "\n" 
 func TestExpectations_LedgerRules(t *testing.T) {
 	a, b, c := valueHash("a"), valueHash("b"), valueHash("c")
 	led := ledgerOf(
-		"1\t0\t1\tupdate\t7\t-\tintent\t"+a+"\t0",
-		"2\t0\t1\tupdate\t7\t-\tack\t"+a+"\t200",
-		"3\t0\t2\tupdate\t7\t-\tintent\t"+b+"\t0",
-		"4\t0\t2\tupdate\t7\t-\trefused\t"+b+"\t409",
-		"5\t0\t3\trotate\t7\t-\tintent\t"+c+"\t0",
-		"6\t0\t3\trotate\t7\t-\tunknown\t"+c+"\t0",
-		"7\t1\t1\tupdate\t8\t-\tintent\t"+b+"\t0", // generator died here
-		"8\t1\t2\tcreate\t0\tsoak-x-1-2\tintent\t"+c+"\t0",
-		"9\t1\t2\tcreate\t0\tsoak-x-1-2\tunknown\t"+c+"\t0",
-		"10\t1\t3\tcreate\t0\tsoak-x-1-3\tintent\t"+a+"\t0",
-		"11\t1\t3\tcreate\t9\tsoak-x-1-3\tack\t"+a+"\t201",
-		"12\t1\t4\tdelete\t9\t-\tintent\t"+deletedMark+"\t0",
-		"13\t1\t4\tdelete\t9\t-\tack\t"+deletedMark+"\t204",
+		"1\t0\t1\tupdate\t7\t-\tintent\t"+a+"\t0\tr1",
+		"2\t0\t1\tupdate\t7\t-\tack\t"+a+"\t200\tr1",
+		"3\t0\t2\tupdate\t7\t-\tintent\t"+b+"\t0\tr1",
+		"4\t0\t2\tupdate\t7\t-\trefused\t"+b+"\t409\tr1",
+		"5\t0\t3\trotate\t7\t-\tintent\t"+c+"\t0\tr1",
+		"6\t0\t3\trotate\t7\t-\tunknown\t"+c+"\t0\tr1",
+		"7\t1\t1\tupdate\t8\t-\tintent\t"+b+"\t0\tr1", // generator died here
+		"8\t1\t2\tcreate\t0\tsoak-x-1-2\tintent\t"+c+"\t0\tr1",
+		"9\t1\t2\tcreate\t0\tsoak-x-1-2\tunknown\t"+c+"\t0\tr1",
+		"10\t1\t3\tcreate\t0\tsoak-x-1-3\tintent\t"+a+"\t0\tr1",
+		"11\t1\t3\tcreate\t9\tsoak-x-1-3\tack\t"+a+"\t201\tr1",
+		"12\t1\t4\tdelete\t9\t-\tintent\t"+deletedMark+"\t0\tr1",
+		"13\t1\t4\tdelete\t9\t-\tack\t"+deletedMark+"\t204\tr1",
 	)
 	ws, err := parseLedger(strings.NewReader(led))
 	if err != nil {
@@ -60,6 +60,41 @@ func TestExpectations_LedgerRules(t *testing.T) {
 	r.check(byID[8], valueHash("half-written")) // a value no write produced
 	if r.unknownPresent != 1 || len(r.failures) != 1 {
 		t.Fatalf("present=%d failures=%v, want 1 and one failure", r.unknownPresent, r.failures)
+	}
+}
+
+// TestExpectations_RestartedRunKeepsBothWrites: a generator restarted into the
+// same -out directory counts lane and seq from the start again. Two runs that
+// both use lane 0 / seq 1 on secret 7 are two writes; the later ack wins, and
+// a server that lost it (still holding the first run's value) must fail.
+func TestExpectations_RestartedRunKeepsBothWrites(t *testing.T) {
+	a, b := valueHash("a"), valueHash("b")
+	led := ledgerOf(
+		"1\t0\t1\tupdate\t7\t-\tintent\t"+a+"\t0\trun1",
+		"2\t0\t1\tupdate\t7\t-\tack\t"+a+"\t200\trun1",
+		"3\t0\t1\tupdate\t7\t-\tintent\t"+b+"\t0\trun2",
+		"4\t0\t1\tupdate\t7\t-\tack\t"+b+"\t200\trun2",
+	)
+	ws, err := parseLedger(strings.NewReader(led))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 2 {
+		t.Fatalf("joined writes = %d, want 2 (one per run)", len(ws))
+	}
+	byID, _ := expectations([]poolSecret{{ID: 7, Value: "seed7"}}, ws)
+	if e := byID[7]; len(e.allowed) != 1 || !e.allowed[b] {
+		t.Fatalf("allowed %v, want only the second run's %s", e.allowed, b)
+	}
+	r := &verifyResult{}
+	r.check(byID[7], a) // the server lost the second run's acknowledged write
+	if len(r.failures) != 1 {
+		t.Fatalf("failures = %v, want one", r.failures)
+	}
+	r = &verifyResult{}
+	r.check(byID[7], b)
+	if len(r.failures) != 0 {
+		t.Fatalf("the acknowledged value failed: %v", r.failures)
 	}
 }
 
@@ -135,10 +170,6 @@ func TestPlotSVG_WellFormed(t *testing.T) {
 	}
 }
 
-// TestWireCounts checks that the traffic counter sees every byte both ways
-// and every connection it dials.
-// A fixed four lanes dropped a quarter of the writes at a heavy rate whose
-// writes took about 250 ms: each lane must carry at most one write a second.
 func TestLongestRunFindsTheSlowTick(t *testing.T) {
 	nan := math.NaN()
 	// Three runs of 1 s, 4 s and 1 s, a gap, and one failed run of 2 s.
@@ -153,6 +184,8 @@ func TestLongestRunFindsTheSlowTick(t *testing.T) {
 	}
 }
 
+// A fixed four lanes dropped a quarter of the writes at a heavy rate whose
+// writes took about 250 ms: each lane must carry at most one write a second.
 func TestLaneCountKeepsUpWithWrites(t *testing.T) {
 	w, total := 0, 0
 	for _, k := range mix {
@@ -172,6 +205,8 @@ func TestLaneCountKeepsUpWithWrites(t *testing.T) {
 	}
 }
 
+// TestWireCounts checks that the traffic counter sees every byte both ways
+// and every connection it dials.
 func TestWireCounts(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
