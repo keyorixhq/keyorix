@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -179,4 +181,15 @@ func contextCancelled(t *testing.T) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	return ctx, cancel
+}
+
+// Failing media is damage, not "could not check": an I/O error from SQLite or
+// from the pre-read counts as a failed check, while a busy or missing file does not.
+func TestIsIOError(t *testing.T) {
+	require.True(t, IsIOError(errors.New("disk I/O error (10)")))
+	require.True(t, IsIOError(errors.New("SQLITE_IOERR_READ")))
+	require.True(t, IsIOError(fmt.Errorf("read x: %w", syscall.EIO)))
+	require.False(t, IsIOError(nil))
+	require.False(t, IsIOError(errors.New("database is locked (5)")))
+	require.False(t, IsIOError(context.Canceled))
 }

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"syscall"
 
 	_ "modernc.org/sqlite" // the module's only SQLite driver, registered as "sqlite"
 )
@@ -131,4 +132,19 @@ func IsCorruptError(err error) bool {
 	s := err.Error()
 	return strings.Contains(s, "malformed") || strings.Contains(s, "SQLITE_CORRUPT") ||
 		strings.Contains(s, "not a database") || strings.Contains(s, "SQLITE_NOTADB")
+}
+
+// IsIOError reports whether err is the storage failing under the read (EIO, or
+// SQLite's SQLITE_IOERR "disk I/O error"). Failing media is the damage this
+// check exists to catch, so it counts as a failed check, like IsCorruptError.
+// A busy or unopenable file is not an I/O error: that is "could not check".
+func IsIOError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.EIO) {
+		return true
+	}
+	s := err.Error()
+	return strings.Contains(s, "disk I/O error") || strings.Contains(s, "SQLITE_IOERR")
 }

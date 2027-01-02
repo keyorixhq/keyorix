@@ -2,7 +2,9 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 	"strings"
@@ -46,12 +48,33 @@ const (
 // report holds the details.
 var errIntegrityFailed = fmt.Errorf("the SQLite database failed PRAGMA integrity_check: the file is damaged")
 
+// errIntegrityNotCompleted is returned when the check could not reach a
+// verdict (the file cannot be read, SQLite could not open it, the run was
+// cancelled): exit 1, never "passed". Only the cases where there is nothing to
+// check (remote, postgres, in-memory, no file yet) are NOT CHECKED with exit 0.
+var errIntegrityNotCompleted = errors.New("the integrity check could not complete")
+
+// integrityFailed is the FAILED verdict for damage found outside
+// integrity_check's own rows (a read or SQLite error that means bad media).
+func integrityFailed(file string, problem error) (string, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s, reading %s failed:\n  %s\n", integrityFailedLine, file, problem)
+	b.WriteString(sqliteintegrity.Advice + "\n")
+	return b.String(), errIntegrityFailed
+}
+
+// notCompleted is the NOT CHECKED line plus a non-nil error.
+func notCompleted(reason string, cause error) (string, error) {
+	return fmt.Sprintf("%s (%s)\n", integrityNotCheckedLine, reason), fmt.Errorf("%w: %s: %w", errIntegrityNotCompleted, reason, cause)
+}
+
 // databaseIntegrityCheck reads the configured SQLite file from start to end
 // (so the check finds it cached instead of doing random reads), then runs
 // PRAGMA integrity_check over it read-only. Progress goes to stdout as it
 // happens; the returned text is the verdict block. Anything but a single "ok"
-// is a failure. A database that is not SQLite, or has no file yet, is NOT
-// CHECKED with the reason and does not change the exit code.
+// is a failure, and so is an error that stops the check (errIntegrityNotCompleted;
+// I/O errors and a damaged file are FAILED). A database that is not SQLite, or
+// has no file yet, is NOT CHECKED with the reason and does not change the exit code.
 func databaseIntegrityCheck(ctx context.Context, cfg *config.Config) (string, error) {
 	switch cfg.Storage.Type {
 	case "remote":
@@ -64,8 +87,12 @@ func databaseIntegrityCheck(ctx context.Context, cfg *config.Config) (string, er
 		return fmt.Sprintf("\n%s (storage.database.path is an in-memory database)\n", integrityNotCheckedLine), nil
 	}
 	size, err := sqliteintegrity.DatabaseBytes(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Sprintf("\n%s (the database file %s does not exist yet)\n", integrityNotCheckedLine, file), nil
+	}
 	if err != nil {
-		return fmt.Sprintf("\n%s (the database file %s cannot be read: %v)\n", integrityNotCheckedLine, file, err), nil
+		report, cerr := notCompleted(fmt.Sprintf("the database file %s cannot be read: %v", file, err), err)
+		return "\n" + report, cerr
 	}
 
 	start := time.Now()
@@ -73,7 +100,13 @@ func databaseIntegrityCheck(ctx context.Context, cfg *config.Config) (string, er
 	fmt.Printf("\nDatabase integrity: %s ...\n", why)
 	if doRead {
 		if _, err := sqliteintegrity.PreRead(ctx, file); err != nil {
-			return fmt.Sprintf("%s (reading %s failed: %v)\n", integrityNotCheckedLine, file, err), nil
+			if ctx.Err() != nil {
+				return notCompleted("cancelled", ctx.Err())
+			}
+			if sqliteintegrity.IsIOError(err) {
+				return integrityFailed(file, err)
+			}
+			return notCompleted(fmt.Sprintf("reading %s failed: %v", file, err), err)
 		}
 		fmt.Printf("Database integrity: file read in %s\n", time.Since(start).Round(100*time.Millisecond))
 	}
@@ -81,8 +114,11 @@ func databaseIntegrityCheck(ctx context.Context, cfg *config.Config) (string, er
 	checkStart := time.Now()
 	res, err := runIntegrityCheck(ctx, file)
 	took := time.Since(checkStart).Round(100 * time.Millisecond)
-	if err != nil && !sqliteintegrity.IsCorruptError(err) {
-		return fmt.Sprintf("%s (%v)\n", integrityNotCheckedLine, err), nil
+	if err != nil && ctx.Err() != nil {
+		return notCompleted("cancelled", ctx.Err())
+	}
+	if err != nil && !sqliteintegrity.IsCorruptError(err) && !sqliteintegrity.IsIOError(err) {
+		return notCompleted(err.Error(), err)
 	}
 	if err != nil {
 		res = sqliteintegrity.Result{Problems: []string{err.Error()}}

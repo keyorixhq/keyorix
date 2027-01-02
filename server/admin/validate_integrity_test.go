@@ -7,6 +7,7 @@
 package admin
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
@@ -131,4 +132,32 @@ func TestValidateIntegrity_NotADatabaseFails(t *testing.T) {
 	report, err := databaseIntegrityCheck(t.Context(), cfg)
 	require.ErrorIs(t, err, errIntegrityFailed, "report:\n%s", report)
 	require.Contains(t, report, integrityFailedLine)
+}
+
+// An error that stops the check before it has a verdict is not "NOT CHECKED
+// with exit 0": only the deliberate not-applicable cases (remote, postgres,
+// in-memory, no file yet) pass silently. A database path that is a directory
+// fails the read, so it must be an error.
+func TestValidateIntegrity_ReadErrorIsNotSilent(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Storage.Type = "local"
+	cfg.Storage.Database.Path = t.TempDir() // a directory: reading it fails with EISDIR
+	report, err := databaseIntegrityCheck(t.Context(), cfg)
+	require.ErrorIs(t, err, errIntegrityNotCompleted, "report:\n%s", report)
+	require.Contains(t, report, integrityNotCheckedLine)
+	require.NotContains(t, report, "All validations passed")
+
+	out, err := captureStdout(t, func() error { return runAdminValidateIntegrityOnly(cfg) })
+	require.ErrorIs(t, err, errIntegrityNotCompleted, "output:\n%s", out)
+	require.Contains(t, out, integrityNotCheckedLine)
+}
+
+// A cancelled context (Ctrl-C during --integrity-only) is a non-zero exit.
+func TestValidateIntegrity_CancelledIsNotSilent(t *testing.T) {
+	cfg := seedIntegrityDatabase(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	report, err := databaseIntegrityCheck(ctx, cfg)
+	require.Error(t, err, "report:\n%s", report)
+	require.ErrorIs(t, err, context.Canceled)
 }
