@@ -83,10 +83,6 @@ type aeScenario struct {
 	pages      []aePage
 }
 
-func (s aeScenario) String() string {
-	return fmt.Sprintf("csv=%v all=%v failWrites=%v/%d pages=%v", s.csv, s.all, s.failWrites, s.failAfter, s.pages)
-}
-
 // wellFormed: the pristine server a correct client must export completely.
 func (s aeScenario) wellFormed() bool {
 	if s.failWrites {

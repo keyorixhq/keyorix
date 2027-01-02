@@ -533,6 +533,19 @@ func byoServedPairInputs(cfg *config.Config, have []mountedInput) ([]mountedInpu
 	return out, nil
 }
 
+// Test seams for the owner comparison in describeMountedInputMismatch (a test
+// cannot chown a file to another account without root).
+var (
+	processUID   = os.Getuid
+	fileOwnerUID = func(info os.FileInfo) (int, bool) {
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return 0, false
+		}
+		return int(st.Uid), true
+	}
+)
+
 // describeMountedInputMismatch is the warning for a mounted input that failed the
 // audit under the ADR-112 implicit default: the file, what is wrong with it, and how
 // to fix it.
@@ -548,8 +561,8 @@ func describeMountedInputMismatch(m mountedInput) string {
 		if perm := info.Mode().Perm(); perm != m.spec.Mode {
 			problems = append(problems, fmt.Sprintf("has mode %04o, expected %04o", perm, m.spec.Mode))
 		}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
-			problems = append(problems, fmt.Sprintf("is owned by uid %d, expected the server's uid %d", st.Uid, os.Getuid()))
+		if uid, ok := fileOwnerUID(info); ok && uid != processUID() {
+			problems = append(problems, fmt.Sprintf("is owned by uid %d, expected the server's uid %d", uid, processUID()))
 		}
 	}
 	if len(problems) == 0 {

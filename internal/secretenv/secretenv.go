@@ -29,9 +29,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // FileSuffix is appended to a variable name to form its file-variant.
@@ -228,7 +231,7 @@ func readSecretFileJudged(path string, refuse bool) (v string, permErr error, ju
 	}
 	defer func() { _ = f.Close() }()
 
-	permErr = checkInfo(info)
+	permErr = CheckInfoAt(info, path)
 	if refuse && permErr != nil {
 		return "", permErr, true, permErr
 	}
@@ -331,7 +334,7 @@ func CheckPermissionsNamed(label, path string) error {
 	if !info.Mode().IsRegular() {
 		return NewFileError(label, path, ErrNotRegular)
 	}
-	if err := checkInfo(info); err != nil {
+	if err := CheckInfoAt(info, path); err != nil {
 		return NewFileError(label, path, err)
 	}
 	return nil
@@ -422,4 +425,88 @@ func checkInfo(info os.FileInfo) error {
 		return nil
 	}
 	return bad("group-readable by a group the process does not belong to")
+}
+
+// CredentialsDirEnv is the variable systemd sets, for a unit with LoadCredential=
+// or SetCredential=, to the directory that holds the unit's credentials.
+const CredentialsDirEnv = "CREDENTIALS_DIRECTORY"
+
+// CheckInfoAt is CheckInfo for info read from path: it accepts what CheckInfo
+// accepts, and a systemd credential (IsSystemdCredential) besides.
+func CheckInfoAt(info os.FileInfo, path string) error {
+	err := checkInfo(info)
+	if err != nil && IsSystemdCredential(info, path) {
+		return nil
+	}
+	return err
+}
+
+// IsSystemdCredential reports whether info, the fstat of the descriptor opened
+// from path, is a credential systemd handed to this service. systemd gives a
+// non-root service (User=) its LoadCredential= file as root-owned, mode 0440,
+// group root: the service user reads it through an ACL entry, and the group bits
+// stat shows are the ACL mask. The owner-only rule of --passphrase-file and the
+// held-group rule of CheckInfo both refuse that file, so it is accepted here, and
+// only when all of this holds:
+//
+//   - the file is owned by root, has no setuid/setgid/sticky bit, no group write
+//     or execute bit and no bit for others (the group bits are the ACL mask, which
+//     bounds every named ACL entry, so no entry grants more than read);
+//   - path, cleaned, names an entry directly inside $CREDENTIALS_DIRECTORY, and
+//     both are absolute;
+//   - that directory, judged on its own descriptor, is owned by root and has no
+//     group or other write bit, so only root can have put the entry there or can
+//     replace it;
+//   - that entry, not followed if it is a symlink, is the file info describes
+//     (same device and inode), so the verdict is about the descriptor read.
+//
+// Anything else returns false and the caller's own rule decides.
+func IsSystemdCredential(info os.FileInfo, path string) bool {
+	mode := info.Mode()
+	if !mode.IsRegular() || mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || mode.Perm()&0o037 != 0 {
+		return false
+	}
+	if uid, _, ok := fileOwner(info); !ok || uid != 0 {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	dir := os.Getenv(CredentialsDirEnv)
+	if dir == "" || !filepath.IsAbs(dir) || !filepath.IsAbs(path) {
+		return false
+	}
+	dir, path = filepath.Clean(dir), filepath.Clean(path)
+	if filepath.Dir(path) != dir {
+		return false
+	}
+	dfd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	d := os.NewFile(uintptr(dfd), dir)
+	defer func() { _ = d.Close() }()
+	dinfo, err := d.Stat()
+	if err != nil || !dinfo.IsDir() || dinfo.Mode().Perm()&0o022 != 0 {
+		return false
+	}
+	if uid, _, ok := fileOwner(dinfo); !ok || uid != 0 {
+		return false
+	}
+	var entry unix.Stat_t
+	if err := unix.Fstatat(dfd, filepath.Base(path), &entry, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return false
+	}
+	return entry.Mode&unix.S_IFMT == unix.S_IFREG &&
+		uint64(entry.Dev) == uint64(st.Dev) && uint64(entry.Ino) == uint64(st.Ino) //nolint:unconvert // Dev is int32 on darwin, uint64 on linux
+}
+
+// OverrideProcessGroupsForTest makes the process report exactly gids as the
+// groups it holds, until restore is called. Like OverrideOwnershipForTest it
+// exists for tests in other packages; production code never calls it.
+func OverrideProcessGroupsForTest(gids ...int) (restore func()) {
+	old := processGroups
+	processGroups = func() []int { return gids }
+	return func() { processGroups = old }
 }

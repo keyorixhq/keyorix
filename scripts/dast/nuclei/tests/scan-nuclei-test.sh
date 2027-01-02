@@ -135,7 +135,7 @@ ctl_tpl=git-config
 [ "$label" = b-dast ] && ctl_tpl=sqli-error-based
 templates=40 requests=200 errors=0
 case "${FAKE_NUCLEI:-ok}" in
-    ok | findings | mostly-401 | token-leak | unreadable | abort-after-b)
+    ok | findings | mostly-401 | token-leak | unreadable | abort-after-b | big-output | slow)
         echo "{\"template-id\":\"$ctl_tpl\",\"host\":\"dast-nuclei-control\",\"matched-at\":\"http://dast-nuclei-control:8099/x\",\"info\":{\"name\":\"ctl\",\"severity\":\"medium\"}}" >> "$jsonl" ;;
 esac
 case "${FAKE_NUCLEI:-ok}" in
@@ -160,6 +160,18 @@ if [ -n "${FAKE_EXTRACTED:-}" ] && [ "${label#b-}" != "$label" ]; then
     echo "{\"template-id\":\"leaky-$label\",\"host\":\"keyorix\",\"matched-at\":\"http://keyorix:8080/api/v1/projects/5\",\"info\":{\"name\":\"Leaky\",\"severity\":\"high\"},\"extracted-results\":[\"$FAKE_EXTRACTED\"]}" >> "$jsonl"
 fi
 echo "[INF] Templates loaded for current scan: $templates"
+# big-output: several pipe buffers of progress lines before the stats line, so the
+# docker | filter | tee pipeline has to keep draining. slow: the stats line comes
+# late, after the scan script's own liveness loop has ticked more than once.
+if [ "${FAKE_NUCLEI:-ok}" = big-output ]; then
+    pad="$(head -c 200 /dev/zero | tr '\0' 'x')"
+    i=0
+    while [ "$i" -lt 3000 ]; do
+        printf '[INF] progress %s %s\n' "$i" "$pad"
+        i=$((i + 1))
+    done
+fi
+[ "${FAKE_NUCLEI:-ok}" = slow ] && sleep 3
 if [ "$auth" = 1 ]; then
     st=200
     [ "${FAKE_NUCLEI:-ok}" = mostly-401 ] && st=401
@@ -167,6 +179,22 @@ if [ "$auth" = 1 ]; then
         printf '[DBG] [t] Dumped HTTP response http://keyorix:8080/api/v1/x%s\n\nHTTP/1.1 %s X\nContent-Type: application/json\n\n[{"secret":"body-must-not-be-logged"}]\n' "$i" "$st"
     done
     printf '[DBG] [t] Dumped HTTP response http://dast-nuclei-control:8099/b\n\nHTTP/1.1 401 X\n\n'
+    # FAKE_BULK=N: N more dumped responses (~150 bytes each), written as fast as the
+    # reader takes them: a reader that stops reading early kills this writer with SIGPIPE.
+    if [ "${FAKE_BULK:-0}" -gt 0 ]; then
+        awk -v n="$FAKE_BULK" 'BEGIN { for (i = 0; i < n; i++) printf "[DBG] [t] Dumped HTTP response http://keyorix:8080/api/v1/bulk%d\n\nHTTP/1.1 200 X\nContent-Type: application/json\n\n[{\"secret\":\"body-must-not-be-logged\"}]\n", i }'
+    fi
+    # FAKE_SLOW=1: the same kind of output trickled out, with a response dump and
+    # its status line each split across two writes and a pause in between.
+    if [ "${FAKE_SLOW:-0}" = 1 ]; then
+        for i in 1 2 3 4; do
+            printf '[DBG] [t] Dumped HTTP response http://keyorix:8080/api/v1/slow%s' "$i"
+            sleep 0.3
+            printf '\n\nHTTP/1.1 2'
+            sleep 0.3
+            printf '00 X\n\n[{"secret":"body-must-not-be-logged"}]\n'
+        done
+    fi
 fi
 echo "{\"duration\":\"0:00:01\",\"errors\":\"$errors\",\"matched\":\"1\",\"requests\":\"$requests\",\"templates\":\"$templates\"}"
 [ "${FAKE_NUCLEI:-ok}" = crash ] && exit 2
@@ -393,6 +421,42 @@ run_case login-stdin-unread b KEYORIX_ADMIN_PASSWORD="$(head -c 90000 /dev/zero 
 n=login-stdin-unread
 check "$n: exit 0, not 141 (got $(rc_of $n))" test "$(rc_of $n)" = 0
 check "$n: SARIF published" published $n
+check "$n: heartbeat exit=0" heartbeat_exit $n 0
+# The other pipeline in the script carries nuclei's output: docker | filter | tee.
+# Its writer must never see a closed pipe: a filter that stops reading early (or a
+# consumer that dies) kills nuclei with SIGPIPE and the run reads "nuclei exited
+# 141". A very large output (100k dumped responses, ~15 MB) and a slow writer (dumps
+# split across writes with pauses) must both be read to the end and counted.
+BULK=100000
+run_case nuclei-big-output b FAKE_BULK=$BULK
+n=nuclei-big-output
+check "$n: exit 0 (got $(rc_of $n))" test "$(rc_of $n)" = 0
+check "$n: SARIF published" published $n
+check "$n: heartbeat exit=0" heartbeat_exit $n 0
+check "$n: every dumped response counted" summary_has $n "run=b-dast .*target_responses=$((BULK + 5)) 2xx=$((BULK + 5)) 401=0"
+check "$n: response bodies not logged" not grep -rq 'body-must-not-be-logged' "$work/$n/out.txt" "$work/$n/dast/results"
+run_case nuclei-slow-writer b FAKE_SLOW=1
+n=nuclei-slow-writer
+check "$n: exit 0 (got $(rc_of $n))" test "$(rc_of $n)" = 0
+check "$n: SARIF published" published $n
+check "$n: heartbeat exit=0" heartbeat_exit $n 0
+check "$n: every dumped response counted, split lines included" summary_has $n 'run=b-dast .*target_responses=9 2xx=9 401=0'
+check "$n: response bodies not logged" not grep -rq 'body-must-not-be-logged' "$work/$n/out.txt" "$work/$n/dast/results"
+# A nuclei run that prints far more than a pipe buffer, and one that is slow to
+# print its stats: neither may change the verdict. (No red case: the run pipeline
+# has no early-exit consumer, so these pin the green behaviour only.)
+run_case big-output all FAKE_NUCLEI=big-output
+n=big-output
+check "$n: exit 0 (got $(rc_of $n))" test "$(rc_of $n)" = 0
+check "$n: SARIF published" published $n
+check "$n: stats line recorded for every run" test "$(grep -c '^run=.* verdict=ok' "$work/$n/dast/results/"nuclei-*-run/summary.txt)" = 4
+check "$n: the full progress output reached the run log" test "$(grep -c '^\[INF\] progress ' "$work/$n/dast/results/"nuclei-*-run/run-a-root.log)" = 3000
+check "$n: heartbeat exit=0" heartbeat_exit $n 0
+run_case slow a FAKE_NUCLEI=slow
+n=slow
+check "$n: exit 0 (got $(rc_of $n))" test "$(rc_of $n)" = 0
+check "$n: SARIF published" published $n
+check "$n: no failed dir" not failed_dir $n
 check "$n: heartbeat exit=0" heartbeat_exit $n 0
 
 # ── control-server.py against a fake target ────────────────────────────────

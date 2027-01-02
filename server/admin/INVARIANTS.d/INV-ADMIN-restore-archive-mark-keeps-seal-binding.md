@@ -15,7 +15,7 @@
   `TestAdminRestore_SealedArchive_MismatchedSealDigestRefused`,
   `TestAdminRestore_SealedArchive_ForeignKeyVersionComparedUnsealed`,
   `TestAdminRestore_UnsealedArchive_V1Mark`, `TestAdminRestore_ArchiveWithoutCheckpoint`
-  (`server/admin`, SQLite and PostgreSQL legs).
-  **Not covered**: a sealed archive whose checkpoint was signed before a KEK rotation is still
-  refused on a sealed host without `--allow-rollback` (its seal list cannot be confirmed under the
-  archive's key).
+  (`server/admin`, SQLite and PostgreSQL legs). A sealed archive whose checkpoint was signed
+  before a KEK rotation is refused on a sealed host without `--allow-rollback` (its seal list
+  cannot be confirmed under the archive's key):
+  `TestAdminRestore_SealedArchive_ForeignKeyVersionComparedUnsealed`.

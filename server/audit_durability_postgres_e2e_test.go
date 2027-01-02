@@ -12,7 +12,6 @@ package main
 
 import (
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,6 +142,7 @@ func TestAuditDurability_PostgresEndToEnd(t *testing.T) {
 	}
 
 	// Start 2: the operator switches to strict.
+	port = configHTTPPort(t, dir) // start 1 may have moved it off a taken port
 	writePostgresAuditDurabilityConfig(t, dir, baseDSN, schema, port, "audit_durability: strict")
 	serverLog = runServerExpectingItToStayUp(t, bin, dir, env, port)
 	if !strings.Contains(serverLog, "INFO: audit durability: strict (committed and synced to disk before every disclosure") {
@@ -209,43 +209,50 @@ func dropSchema(t *testing.T, baseDSN, schema string) {
 // process that dies here is the failure. Asserting "it stayed up" is what
 // stops this test from passing on a boot that crashed immediately after
 // printing its start-up lines.
+//
+// The port argument is the one the config was written with. It was free when
+// picked and can be taken before the server binds it, so a bind failure moves
+// the config to a fresh port and starts the server again (bootRetryingBind);
+// the health poll and the failure message use the port the config ends with.
 func runServerExpectingItToStayUp(t *testing.T, bin, dir string, env []string, port string) string {
 	t.Helper()
+	_ = port
 	logPath := filepath.Join(dir, "pg-e2e-server.log")
-	logFile, err := os.Create(logPath) //nolint:gosec // test-generated path under t.TempDir()
-	if err != nil {
-		t.Fatalf("create server log: %v", err)
-	}
-	defer func() { _ = logFile.Close() }()
-
-	cmd := exec.Command(bin) //nolint:gosec // bin is this suite's own freshly built binary
-	cmd.Dir = dir
-	cmd.Env = env
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start server: %v", err)
-	}
+	var cmd *exec.Cmd
+	// Killed on return: the next start must find the port and the locks free.
 	defer func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	}()
-
-	base := "http://localhost:" + port
-	deadline := time.Now().Add(30 * time.Second)
-	up := false
-	for time.Now().Before(deadline) {
-		resp, gerr := http.Get(base + "/health") //nolint:noctx // test-local liveness poll
-		if gerr == nil {
-			_ = resp.Body.Close()
-			up = true
-			break
+		if cmd != nil {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
 		}
-		time.Sleep(200 * time.Millisecond)
-	}
+	}()
+	port, bound := bootRetryingBind(t, dir, func() (string, bool) {
+		logFile, err := os.Create(logPath) //nolint:gosec // test-generated path under t.TempDir()
+		if err != nil {
+			t.Fatalf("create server log: %v", err)
+		}
+		defer func() { _ = logFile.Close() }()
+
+		c := exec.Command(bin) //nolint:gosec // bin is this suite's own freshly built binary
+		c.Dir = dir
+		c.Env = env
+		c.Stdout = logFile
+		c.Stderr = logFile
+		if err := c.Start(); err != nil {
+			t.Fatalf("start server: %v", err)
+		}
+		cmd = c
+		log, ok := awaitBound(logPath, 0, nil, 30*time.Second)
+		if !ok {
+			_ = c.Process.Kill()
+			_, _ = c.Process.Wait()
+			cmd = nil
+		}
+		return log, ok
+	})
 
 	raw, _ := os.ReadFile(logPath) //nolint:gosec // test-generated path
-	if !up {
+	if !bound {
 		t.Fatalf("the server never became reachable on port %s. Both audit durability levels are "+
 			"supported on PostgreSQL, so the server must come up -- a refusal here would mean the SQLite guard "+
 			"is rejecting Postgres too. Server log:\n%s", port, raw)

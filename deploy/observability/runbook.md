@@ -328,3 +328,29 @@ to find the gap.
 itself succeeded; the follow-up bookkeeping did not.
 **Check.** The `step` name points at the code path; the log has the error.
 **Do.** Fix the underlying error (often database permissions or a full disk).
+
+## KeyorixAdmissionRefusing
+
+**Means.** The per-replica admission limit (`server.admission.enabled`, ADR-142) has refused `normal` or `export` requests at over 0.1 per second for 10 minutes (label `class`). A refused request got `503` with `Retry-After` (REST) or `Unavailable` with a `retry-after` trailer (gRPC), ran no handler and wrote nothing, so a retry is safe. 503 plus `Retry-After` is the designed overload answer, not a fault by itself; the alert says it has lasted. The container journey for this limit is still pending e2e VM; the behaviour described here is from the unit and router tests and a native server.
+The per-reason split is on the dashboard panel "Refused by class and reason" (row "Admission").
+**Check.** Whether the cause is load or slowness: on the dashboard, "Wait for a slot" near `server.admission.max_wait` with "In flight vs limit" flat at the limit means the replica is slow or undersized; a `class="export"` series only means the export sub-limit is the one that is full. Check the database pool panels (`KeyorixDBPoolSaturated`) and slow queries first: a limit that is too high lets the queue grow inside the database.
+**Do.** Safe first action: nothing on the server; confirm clients honour `Retry-After` and add a replica or find the slow dependency. Knobs, all in `docs/configuration.d/`: `server.admission.max_in_flight` (`server__admission__max_in_flight.md`: pick it from the database pool and measured latency, not from the refusals), `server.admission.export_max_in_flight` (`server__admission__export_max_in_flight.md`: for `class="export"`), `server.admission.retry_after_seconds` (`server__admission__retry_after_seconds.md`: how long clients back off). Raising `max_in_flight` above what the database can serve only moves the queue into the database.
+
+## KeyorixAdmissionQueueFull
+
+**Means.** For 5 minutes, requests have been refused with `reason="queue_full"`: `server.admission.max_waiting` requests already wait for a slot, so new arrivals are turned away at once without waiting. This is the queue sitting at its cap (no metric exports the cap or the queue fraction; a `queue_full` refusal can only happen at the cap). The answer is the same designed `503` plus `Retry-After`, with no handler run. Container journey: pending e2e VM.
+**Check.** Panel "Waiting for a slot" (`keyorix_admission_waiting`) pinned at a flat value is the cap. If it sits there with "In flight vs limit" at the limit, the limit is full and arrivals outpace completions; if the queue is full while in-flight is well below the limit, stop and look at the logs, because slots should be free.
+**Do.** Safe first action: none on the server. Knobs: `server.admission.max_waiting` (`server__admission__max_waiting.md`, default `max_in_flight`: a deeper queue trades refusals for latency, bounded by `max_wait`), `server.admission.max_wait` (`server__admission__max_wait.md`, at most 5s: how long a queued request waits before `reason="timeout"`), `server.admission.max_in_flight` (`server__admission__max_in_flight.md`). Shrinking the queue turns waits into immediate refusals; that is usually the better overload behaviour.
+
+## KeyorixAdmissionSaturated
+
+**Means.** For 15 minutes the replica has worked on as many requests as `server.admission.max_in_flight` allows (`normal` plus `export` in flight equals `keyorix_admission_limit{class="normal"}`), so the limiter is the bottleneck. It may not be refusing anything yet; `KeyorixAdmissionRefusing` and `KeyorixAdmissionQueueFull` say when it is. Container journey: pending e2e VM.
+**Check.** Whether the work is real load or stuck requests: request rate and latency panels, database pool panels, and the export sub-limit (`keyorix_admission_in_flight{class="export"}` against `keyorix_admission_limit{class="export"}`). Long exports can hold slots (an export also takes one normal slot).
+**Do.** Safe first action: find out why requests are slow before changing the limit. Then either add replicas or raise `server.admission.max_in_flight` (`server__admission__max_in_flight.md`) within what the database pool allows, or lower `server.admission.export_max_in_flight` (`server__admission__export_max_in_flight.md`) so exports leave slots to other callers.
+
+## KeyorixAdmissionExemptClassRefused
+
+**Means.** A refusal was counted with a class other than `normal` or `export` (label `class`). Narrowing and emergency requests are never refused by the admission limit and take no slot, however full it is, so an operator can always revoke access or use break-glass on an overloaded server (`INV-HTTP-admission-narrowing-emergency-never-refused`, ADR-142 section 2). This alert is a tripwire: the limiter code cannot write such a series while the invariant holds, so if it fires the invariant is broken, whatever the load. No `for:` wait, severity critical.
+It does not see a request that an emergency route refused for another reason (a handler error, a rate limit, a database failure); those are in the HTTP 5xx and 429 panels.
+**Check.** The `class` label and `instance`; the access log for `503` on revoke, suspend, remove, end-impersonation or break-glass routes at the same time; the version that was deployed just before.
+**Do.** Safe first action: if an operator is being refused a revocation or break-glass, use another replica or the CLI on the host, then report the incident with the `class` value and the build version: this is a defect, not a tuning problem. There is no config knob that changes it; turning `server.admission.enabled` off removes the limiter (restart), which is the mitigation while it is investigated.

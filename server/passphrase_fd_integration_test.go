@@ -49,34 +49,52 @@ func TestServer_PassphraseFD_IsHonoured(t *testing.T) {
 	if err := os.WriteFile(credFile, []byte(passphrase+"\n"), 0o400); err != nil {
 		t.Fatal(err)
 	}
-	cred, err := os.Open(credFile) //nolint:gosec // test-generated path
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = cred.Close() }()
 
-	// No passphrase in the environment: only fd 3 (ExtraFiles[0]).
+	// No passphrase in the environment: only fd 3 (ExtraFiles[0]). The server
+	// reads the descriptor to its end, so every boot attempt opens the file anew.
 	serverEnv := append(baseEnv(dir), "KEYORIX_CONFIG_PATH=./keyorix.yaml")
-	cmd := exec.Command(bin, "--passphrase-fd=3") //nolint:gosec // this suite's own binary
-	cmd.Dir, cmd.Env = dir, serverEnv
-	cmd.ExtraFiles = []*os.File{cred}
-	var logBuf strings.Builder
-	cmd.Stdout, cmd.Stderr = &logBuf, &logBuf
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+	logPath := filepath.Join(dir, "server.log")
+	var exited chan struct{}
+	port, bound := bootRetryingBind(t, dir, func() (string, bool) {
+		cred, err := os.Open(credFile) //nolint:gosec // test-generated path
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cred.Close() }()
+		logf, err := os.Create(logPath) //nolint:gosec // test-generated path
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = logf.Close() }()
+		cmd := exec.Command(bin, "--passphrase-fd=3") //nolint:gosec // this suite's own binary
+		cmd.Dir, cmd.Env = dir, serverEnv
+		cmd.ExtraFiles = []*os.File{cred}
+		cmd.Stdout, cmd.Stderr = logf, logf
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		exited = done
+		go func() { _ = cmd.Wait(); close(done) }()
+		t.Cleanup(func() { _ = cmd.Process.Kill(); <-done })
+		log, ok := awaitBound(logPath, 0, done, 45*time.Second)
+		if !ok {
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		return log, ok
+	})
+	if !bound {
+		log, _ := os.ReadFile(logPath) //nolint:gosec // test-generated path
+		t.Fatalf("the server exited or never bound instead of reading the passphrase from fd 3:\n%s", log)
 	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	defer func() {
-		_ = cmd.Process.Kill()
-		<-exited
-	}()
 
 	deadline := time.Now().Add(45 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
 		case <-exited:
-			t.Fatalf("the server exited instead of reading the passphrase from fd 3:\n%s", logBuf.String())
+			log, _ := os.ReadFile(logPath) //nolint:gosec // test-generated path
+			t.Fatalf("the server exited instead of reading the passphrase from fd 3:\n%s", log)
 		default:
 		}
 		if resp, err := http.Get("http://127.0.0.1:" + port + "/health"); err == nil { //nolint:gosec,noctx // loopback test URL
@@ -87,7 +105,8 @@ func TestServer_PassphraseFD_IsHonoured(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("server never became healthy with --passphrase-fd=3:\n%s", logBuf.String())
+	log, _ := os.ReadFile(logPath) //nolint:gosec // test-generated path
+	t.Fatalf("server never became healthy with --passphrase-fd=3:\n%s", log)
 }
 
 func TestServer_PassphraseFD_RejectsNonNumeric(t *testing.T) {

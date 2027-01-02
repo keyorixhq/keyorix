@@ -299,7 +299,10 @@ type upgCtx struct {
 // verifyUpgraded boots HEAD on dir and checks values + quiescent invariants.
 func (u *upgCtx) verifyUpgraded(dir, port string) []string {
 	var v []string
-	u.w.dir, u.w.port = dir, port
+	// A start-up that lost its port to another process moved the config to a
+	// fresh one (soakServer.restartOnBindFailure): the config is the truth.
+	u.w.dir, u.w.port = dir, configHTTPPort(u.w.t, dir)
+	_ = port
 	obs, up, lg := u.w.bootAndObserve(dir, upgPass, u.ids)
 	if !up {
 		return []string{"HEAD server does not start on upgraded data: " + tail(lg, 600)}

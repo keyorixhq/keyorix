@@ -54,14 +54,17 @@ rel_fragments="scripts/ci/growth-ceilings.d"
 # reads the tree. Returns 1 when REF has no ceilings file (first introduction), 2 when git
 # cannot read it.
 materialize_base() {
-  local r="$1" ref="$2" dir="$3" f
+  local r="$1" ref="$2" dir="$3" f frags
   git -C "$r" cat-file -e "$ref:$rel_ceilings" 2>/dev/null || return 1
   git -C "$r" show "$ref:$rel_ceilings" >"$dir/growth-ceilings.tsv" || return 2
   mkdir -p "$dir/growth-ceilings.d" || return 2
+  # Read the listing into a variable first: a process substitution would swallow the
+  # ls-tree exit status and a failed listing would look like "no fragments".
+  frags="$(git -C "$r" ls-tree -r --name-only "$ref" -- "$rel_fragments/")" || return 2
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     git -C "$r" show "$ref:$f" >"$dir/growth-ceilings.d/$(basename "$f")" || return 2
-  done < <(git -C "$r" ls-tree -r --name-only "$ref" -- "$rel_fragments/")
+  done <<<"$frags"
   return 0
 }
 
@@ -293,9 +296,20 @@ open(os.path.join(d,"growth-ceilings.tsv"),"w",encoding="utf-8").writelines(keep
     git -C "$gitroot" -c user.name=selftest -c user.email=selftest@example.invalid -c commit.gpgsign=false commit -q -m empty || fail "scratch commit 2 failed"
     mrc=0; materialize_base "$gitroot" HEAD "$work/mat" || mrc=$?
     [ "$mrc" -eq 1 ] || fail "materialize_base on a ref without the file returned $mrc, want 1 (first introduction)"
+    # a failing fragment listing must fail loud (2), not read as "no fragments": restore the
+    # ceilings in a new commit, then make only ls-tree fail (cat-file and show still work)
+    git -C "$gitroot" add scripts
+    git -C "$gitroot" -c user.name=selftest -c user.email=selftest@example.invalid -c commit.gpgsign=false commit -q -m restored || fail "scratch commit 3 failed"
+    mkdir -p "$work/mat-lsfail"
+    mrc=0
+    (
+      git() { case " $* " in *" ls-tree "*) return 128 ;; esac; command git "$@"; }
+      materialize_base "$gitroot" HEAD "$work/mat-lsfail"
+    ) || mrc=$?
+    [ "$mrc" -eq 2 ] || fail "materialize_base with a failing ls-tree returned $mrc, want 2 (a failed fragment listing must not look like no fragments)"
     # the real file: green on this tree and every row has a reason (load_ceilings enforces it)
     run_check "$ceilings" >/dev/null || fail "the real $rel_ceilings is red on this tree"
-    echo "growth-guards self-test OK: red one below the real maximum (files $worst_f in $pkg_f, dependents $worst_d in $pkg_d), red for a small package over its own row, *default fallback, malformed file rejected (exit 2), ratchet red without a new reason and for a deleted row, unknown ratchet ref exit 2, fragments read like flat rows, a duplicate package or a malformed fragment rejected (exit 2), ratchet per fragment and against a base read from git, green at max and on the real ceilings file"
+    echo "growth-guards self-test OK: red one below the real maximum (files $worst_f in $pkg_f, dependents $worst_d in $pkg_d), red for a small package over its own row, *default fallback, malformed file rejected (exit 2), ratchet red without a new reason and for a deleted row, unknown ratchet ref exit 2, fragments read like flat rows, a duplicate package or a malformed fragment rejected (exit 2), ratchet per fragment and against a base read from git, a failing fragment listing exit 2, green at max and on the real ceilings file"
     exit 0
     ;;
   "") ;;

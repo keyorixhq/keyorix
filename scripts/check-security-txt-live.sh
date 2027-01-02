@@ -16,7 +16,8 @@
 #   URL              default: the first https://.../.well-known/security.txt in
 #                    docs/security/security-txt.md. Must be https, except for a
 #                    loopback host (127.0.0.1, localhost, [::1]) so the test can
-#                    run against a local server.
+#                    run against a local server. A URL with userinfo (`@`) is
+#                    refused. The download is capped at 64 KiB.
 #   MIN_DAYS=30      renewal lead time in days
 #   SECURITY_TXT     the repository file to compare with
 #                    (default docs/security/security.txt)
@@ -49,6 +50,13 @@ if [ -z "$url" ]; then
   echo "security.txt live check: no URL given, using the one in docs/security/security-txt.md"
 fi
 
+# Userinfo is refused before the scheme check: curl reads the host after the last
+# '@', so http://127.0.0.1:1@example.invalid/x would pass the loopback pattern
+# below and then fetch example.invalid over plain http.
+case "$url" in
+  *@*) usage_err "URL must not contain userinfo: $url" ;;
+esac
+
 case "$url" in
   https://*) ;;
   http://127.0.0.1[:/]*|http://localhost[:/]*|'http://[::1]'[:/]*) ;;
@@ -58,12 +66,17 @@ esac
 work="$(mktemp -d "${TMPDIR:-/tmp}/kx-sectxt-live.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-echo "security.txt live check: fetching $url (no redirects followed, 30 s limit)"
+max_bytes=65536
+echo "security.txt live check: fetching $url (no redirects followed, 30 s and $max_bytes byte limits)"
 rc=0
-status="$(curl -sS --max-redirs 0 --connect-timeout 10 --max-time 30 \
+status="$(curl -sS --max-redirs 0 --connect-timeout 10 --max-time 30 --max-filesize "$max_bytes" \
   -o "$work/body" -D "$work/headers" -w '%{http_code}' "$url" 2>"$work/curl.err")" || rc=$?
 if [ "$rc" -ne 0 ]; then
-  echo "FAIL fetch: curl exit $rc: $(tr -d '\r\n' <"$work/curl.err")" >&2
+  if [ "$rc" -eq 63 ]; then
+    echo "FAIL fetch: the response is larger than $max_bytes bytes (curl exit 63); a security.txt is a few KB, so this is not the file" >&2
+  else
+    echo "FAIL fetch: curl exit $rc: $(tr -d '\000-\037' <"$work/curl.err")" >&2
+  fi
   echo "security.txt live check: FAILED (nothing was fetched, so no other check could run)" >&2
   exit 1
 fi
@@ -73,9 +86,11 @@ fail() { echo "FAIL $1: $2" >&2; failed=$((failed + 1)); }
 pass() { echo "ok   $1: $2"; }
 skip() { echo "skip $1: $2"; }
 
-# header <name>: value of the last such header in the response, CR and edge blanks stripped.
+# header <name>: value of the last such header in the response, edge blanks and
+# control characters stripped (the value is echoed to the terminal on failure, so
+# a server must not be able to send escape sequences through it).
 header() {
-  tr -d '\r' <"$work/headers" | grep -i "^$1:" | tail -n 1 | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//' || true
+  tr -d '\r' <"$work/headers" | grep -i "^$1:" | tail -n 1 | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//' | tr -d '\000-\037\177' || true
 }
 
 location="$(header location)"

@@ -6,8 +6,10 @@
 # deletes the rows of guards that are at least a day on main and passed here.
 #
 # Usage: scripts/guard-rollout-status.sh   (from the repository root)
-# Output (stdout, TSV): test  package  introduced_by  pass|fail
-# Exit: 0 every listed guard passes (or none is listed), 1 one fails, 2 setup error.
+# Output (stdout, TSV): test  package  introduced_by  pass|fail|skip-needs-pg
+#   skip-needs-pg: the guard skipped because KEYORIX_TEST_PG_DSN is not set (a
+#   job without PostgreSQL); it is neither a pass nor a failure, its row stays.
+# Exit: 0 no listed guard fails (or none is listed), 1 one fails, 2 setup error.
 set -euo pipefail
 
 rows=(docs/guard-rollout.d/*.tsv)
@@ -38,8 +40,16 @@ for f in "${rows[@]}"; do
 	verdict=pass
 	GOWORK=$gowork KEYORIX_GUARD_ROLLOUT=enforce go -C "$moddir" test -count=1 -v -run "^${test}\$" "$relpkg" >"$log" 2>&1 || verdict=fail
 	if ! grep -q -- "--- PASS: ${test} \|--- FAIL: ${test} " "$log" && [ "$verdict" = pass ]; then
-		verdict=fail # the test did not run at all: renamed or deleted
-		echo "guard-rollout-status: $test did not run in ./$pkg" >&2
+		if grep -q -- "--- SKIP: ${test} " "$log" && grep -q 'KEYORIX_TEST_PG_DSN.* is not set' "$log"; then
+			# A Postgres variant of a guard: this job has no database, so it is not
+			# evaluated here. Not a pass (the row stays, the promotion script only
+			# deletes rows that passed) and not red (nothing is wrong with the guard).
+			verdict=skip-needs-pg
+			echo "guard-rollout-status: $test: not evaluated, KEYORIX_TEST_PG_DSN is not set (row kept)" >&2
+		else
+			verdict=fail # the test did not run at all: renamed, deleted or skipped for another reason
+			echo "guard-rollout-status: $test did not run in ./$pkg" >&2
+		fi
 	fi
 	if [ "$verdict" = fail ]; then
 		fails=$((fails + 1))

@@ -157,6 +157,8 @@ func buildPlan(valid Resp, p Program, active bool, selfURL, attackerURL string, 
 			pl.complete = false // content arrives whole (inside the declared chunk/length); only the transport ends in error
 		case "chunk-bad-size":
 			pl.complete, pl.seen = false, nil // the client rejects the size line before any data
+		case "dup-cl":
+			pl.complete, pl.seen = false, nil // net/http rejects conflicting Content-Length values at the header, whatever the status or encoding label
 		case "cl-too-short":
 			if n := len(pl.wire); n > 0 {
 				k := min(1+n/4, n)
