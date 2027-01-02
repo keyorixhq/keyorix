@@ -105,6 +105,8 @@ type Config struct {
 	Audit      AuditConfig      `yaml:"audit"`
 	Membership MembershipConfig `yaml:"membership"`
 	Session    SessionConfig    `yaml:"session"`
+	// IdentityProviders holds settings shared by oidc.issuers[] and sso.providers[].
+	IdentityProviders IdentityProvidersConfig `yaml:"identity_providers"`
 
 	// CredentialDelivery configures how a new principal receives their first-credential
 	// setup link (ADR-028). Absent (zero value) = auto mode, out-of-band when no SMTP.
