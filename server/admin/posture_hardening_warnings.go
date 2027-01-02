@@ -17,6 +17,9 @@ const (
 	warnMinPasswordLength = 12
 	warnMaxAccessTTL      = 24 * time.Hour
 	warnMaxAbsoluteTTL    = 7 * 24 * time.Hour
+
+	warnMaxLockoutAttempts = 20
+	warnMinLockoutDuration = time.Minute
 )
 
 // collectHardeningWarnings adds the settings an operator usually wants to
@@ -25,6 +28,7 @@ const (
 func collectHardeningWarnings(cfg *config.Config, report *postureReport) {
 	warnPasswordPolicyFloor(cfg, report)
 	warnSSOAdminDefaultRole(cfg, report)
+	warnLoginLockoutTunedAway(cfg, report)
 	warnDevelopmentCORS(cfg, report)
 	warnNonLoopbackBind(cfg, report)
 	warnAuditDurabilityStandard(cfg, report)
@@ -65,6 +69,34 @@ func warnSSOAdminDefaultRole(cfg *config.Config, report *postureReport) {
 		}
 		report.warn(fmt.Sprintf("sso.providers[%s].default_role is %s, an admin-tier role: every JIT-provisioned SSO user becomes an administrator; use system_viewer",
 			p.Name, role))
+	}
+}
+
+// warnLoginLockoutTunedAway reports a lockout that is on but set so loosely that
+// it stops nothing. The switched-off lockout is the registry entry
+// security.login_lockout.insecure_disable_login_lockout. A zero or unparseable
+// duration never gets here: the getters replace it with the default.
+func warnLoginLockoutTunedAway(cfg *config.Config, report *postureReport) {
+	l := cfg.Security.LoginLockout
+	if l.Disabled {
+		return
+	}
+	if n := l.GetMaxAttempts(); n > warnMaxLockoutAttempts {
+		report.warn(fmt.Sprintf("security.login_lockout.max_attempts is %d, above %d: account lockout gives little brute-force protection; keep it at 10 or below (the built-in default is 5)",
+			n, warnMaxLockoutAttempts))
+	}
+	for _, d := range []struct {
+		key    string
+		value  time.Duration
+		effect string
+	}{
+		{"window", l.GetWindow(), "failed logins are forgotten after that long, so the lockout is rarely reached; set it to 15m (the built-in default) or more"},
+		{"base_cooldown", l.GetBaseCooldown(), "a locked account is released almost at once; set it to 1m (the built-in default) or more"},
+		{"max_cooldown", l.GetMaxCooldown(), "repeated lockouts never last longer than that; set it to 1h (the built-in default) or more"},
+	} {
+		if d.value < warnMinLockoutDuration {
+			report.warn(fmt.Sprintf("security.login_lockout.%s is %s, below %s: %s", d.key, d.value, warnMinLockoutDuration, d.effect))
+		}
 	}
 }
 

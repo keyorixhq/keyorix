@@ -46,6 +46,8 @@ func TestHardeningWarnings_EachFindingIsAWarningWithAFix(t *testing.T) {
 		{"admin-tier SSO default role", func(c *config.Config) {
 			c.SSO.Providers = []config.SSOProviderConfig{{Name: "okta", AutoProvision: true, DefaultRole: "system_admin"}}
 		}, "sso.providers[okta].default_role is system_admin", "use system_viewer"},
+		{"lockout after too many attempts", func(c *config.Config) { c.Security.LoginLockout.MaxAttempts = 500 }, "security.login_lockout.max_attempts is 500", "keep it at 10 or below"},
+		{"lockout window too short", func(c *config.Config) { c.Security.LoginLockout.Window = "1s" }, "security.login_lockout.window is 1s", "set it to 15m"},
 		{"development CORS", func(c *config.Config) { c.Environment = "development" }, "environment: development", "set environment: production"},
 		{"non-loopback bind", func(c *config.Config) {
 			c.Server.HTTP.Enabled = true

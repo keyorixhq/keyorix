@@ -109,3 +109,57 @@ func TestPostureCommand_WarnsOnAdminTierSSODefaultRole(t *testing.T) {
 		}
 	})
 }
+
+func postureLockoutYAML(body string) string {
+	return strings.Replace(postureFixtureYAML, "  require_transport_tls: true\n",
+		"  require_transport_tls: true\n  login_lockout:\n"+body, 1)
+}
+
+// #6527: a lockout that is on but tuned until it protects nothing.
+func TestPostureCommand_WarnsOnLoginLockoutTunedAway(t *testing.T) {
+	runPostureWarnCases(t, []postureWarnCase{
+		{
+			name:        "max_attempts above 20",
+			key:         "security.login_lockout.max_attempts",
+			past:        postureLockoutYAML("    max_attempts: 21\n"),
+			want:        "security.login_lockout.max_attempts is 21, above 20: account lockout gives little brute-force protection; keep it at 10 or below (the built-in default is 5)",
+			atThreshold: postureLockoutYAML("    max_attempts: 20\n"),
+		},
+		{
+			name:        "window below 1m",
+			key:         "security.login_lockout.window",
+			past:        postureLockoutYAML("    window: \"59s\"\n"),
+			want:        "security.login_lockout.window is 59s, below 1m0s: failed logins are forgotten after that long, so the lockout is rarely reached; set it to 15m (the built-in default) or more",
+			atThreshold: postureLockoutYAML("    window: \"1m\"\n"),
+		},
+		{
+			name:        "base_cooldown below 1m",
+			key:         "security.login_lockout.base_cooldown",
+			past:        postureLockoutYAML("    base_cooldown: \"1ns\"\n"),
+			want:        "security.login_lockout.base_cooldown is 1ns, below 1m0s: a locked account is released almost at once; set it to 1m (the built-in default) or more",
+			atThreshold: postureLockoutYAML("    base_cooldown: \"1m\"\n"),
+		},
+		{
+			name:        "max_cooldown below 1m",
+			key:         "security.login_lockout.max_cooldown",
+			past:        postureLockoutYAML("    max_cooldown: \"30s\"\n"),
+			want:        "security.login_lockout.max_cooldown is 30s, below 1m0s: repeated lockouts never last longer than that; set it to 1h (the built-in default) or more",
+			atThreshold: postureLockoutYAML("    max_cooldown: \"1m\"\n"),
+		},
+	})
+
+	// A zero or unparseable duration is not reachable: the config getters replace
+	// it with the default, so the server runs the default and nothing is printed.
+	t.Run("zero and unparseable durations fall back to the default", func(t *testing.T) {
+		for _, line := range postureWarnLines(t, postureLockoutYAML("    window: \"0s\"\n    base_cooldown: \"-5s\"\n    max_cooldown: \"soon\"\n")) {
+			assert.NotContains(t, line, "login_lockout")
+		}
+	})
+
+	// The switched-off lockout is the registry deviation, reported once, there.
+	t.Run("disabled lockout is the registry deviation, not a warning", func(t *testing.T) {
+		for _, line := range postureWarnLines(t, postureLockoutYAML("    insecure_disable_login_lockout: true\n    max_attempts: 1000\n    window: \"1ns\"\n")) {
+			assert.NotContains(t, line, "login_lockout")
+		}
+	})
+}
