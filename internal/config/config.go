@@ -694,6 +694,7 @@ var configValidators = []func(*Config) error{
 	validatePostgresConnConfig,
 	validateServerSection,
 	validateRateLimitSection,
+	validateAdmissionSection,
 	validateStorageSection,
 	applySecretsLimits,
 	validateLocaleSection,

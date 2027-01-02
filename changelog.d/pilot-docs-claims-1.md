@@ -1,0 +1,3 @@
+### Documentation
+- **Release claims no longer go stale when a release is published.** Statements such as "on v0.97.0 (the current `latest` release)", "the newest tag" and "in no release yet" are rewritten as facts about v0.97.0 and earlier ("v0.97.0 and earlier", "not in v0.97.0 or earlier"), so they stay true after the next release.
+- **Release verification steps cover the Sigstore bundle.** `docs/SECURITY.md`, `docs/operations/pilot-install.md`, `docs/releases/RELEASE-CHECKLIST.md` and `docs/operator/drill-upgrade.md` now name `checksums.txt.sigstore.json` (published by releases after v0.97.0) next to `checksums.txt.sig` and `checksums.txt.pem`, with the offline bundle check for air-gapped hosts; v0.97.0 and earlier keep the `.sig`/`.pem` instructions.

@@ -253,41 +253,41 @@ func TestGCPServiceAccount_HardenedClient_TimesOutOnSilentPeer(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 
+	// The context deadline only bounds the test when the client timeout is missing: it then
+	// fails on the elapsed time below instead of hanging until the go test timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	start := time.Now()
-	_, err := newGCPTestExecutor(srv.URL).GenerateUpstream(context.Background(), gcpTestRef)
+	_, err := newGCPTestExecutor(srv.URL).GenerateUpstream(ctx, gcpTestRef)
 	require.Error(t, err)
-	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Less(t, time.Since(start), 2*time.Second, "the client timeout (200ms), not the context, must end the call")
 	assert.Empty(t, fake.mutations())
 }
 
-// unhardenedGCPIAMClient builds the IAM client exactly like newGCPIAMService (through
-// connect.GoogleAPIHTTPClient, so credentials and the SDK parameter layer are identical) and then
-// removes one guard from the resulting *http.Client via mutate. It is the guard-removed control
-// for the redirect and timeout tests: the same harness with the guard off must behave badly.
-func unhardenedGCPIAMClient(t *testing.T, url string, mutate func(*http.Client)) *gcpIAMClient {
+// gcpUnguardedListKeys lists keys through a client built like newGCPIAMService builds it
+// (connect.GoogleAPIHTTPClient over http.DefaultTransport), after mutate has removed one guard.
+func gcpUnguardedListKeys(ctx context.Context, t *testing.T, url string, timeout time.Duration, mutate func(*http.Client)) ([]gcpServiceAccountKeyInfo, error) {
 	t.Helper()
-	ctx := context.Background()
-	test := newGCPTestExecutor(url).test
-	hc, err := connect.GoogleAPIHTTPClient(ctx, http.DefaultTransport, gcpHTTPTimeout,
-		option.WithScopes(iam.CloudPlatformScope), option.WithTokenSource(test.tokenSource))
+	hc, err := connect.GoogleAPIHTTPClient(ctx, http.DefaultTransport, timeout,
+		option.WithScopes(iam.CloudPlatformScope),
+		option.WithTokenSource(oauth2.StaticTokenSource(&oauth2.Token{AccessToken: gcpTestToken, TokenType: "Bearer"})))
 	require.NoError(t, err)
 	mutate(hc)
-	svc, err := iam.NewService(ctx, option.WithEndpoint(test.endpoint), option.WithHTTPClient(hc))
+	svc, err := iam.NewService(ctx, option.WithEndpoint(url+"/"), option.WithHTTPClient(hc))
 	require.NoError(t, err)
-	return &gcpIAMClient{svc: svc}
+	return (&gcpIAMClient{svc: svc}).ListKeys(ctx, "projects/-/serviceAccounts/"+gcpTestRef)
 }
 
-// Negative control for RefusesRedirects: with CheckRedirect removed the credentialed list request
-// IS bounced to the other server, so the refusal above is the redirect guard and not something
-// else (a fake server that errors, a decoder that rejects a 302) making the call fail.
-func TestGCPServiceAccount_UnhardenedClient_FollowsRedirects(t *testing.T) {
+// Negative control for ..._RefusesRedirects: the same redirecting IAM, but the client has its
+// CheckRedirect removed. It follows the redirect and contacts the target, so the guarded test
+// fails for the reason it claims (CheckRedirect) and cannot pass vacuously.
+func TestGCPServiceAccount_NoCheckRedirect_FollowsRedirect(t *testing.T) {
 	var hits int
 	var mu sync.Mutex
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		hits++
 		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"keys":[]}`))
 	}))
 	defer other.Close()
@@ -298,44 +298,35 @@ func TestGCPServiceAccount_UnhardenedClient_FollowsRedirects(t *testing.T) {
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
 
-	c := unhardenedGCPIAMClient(t, srv.URL, func(hc *http.Client) { hc.CheckRedirect = nil })
-	keys, err := c.ListKeys(context.Background(), "projects/-/serviceAccounts/"+gcpTestRef)
-	require.NoError(t, err, "an unhardened client follows the redirect and reads the other server's reply")
-	assert.Empty(t, keys)
+	_, err := gcpUnguardedListKeys(context.Background(), t, srv.URL, 5*time.Second, func(hc *http.Client) { hc.CheckRedirect = nil })
+	require.NoError(t, err, "a client without CheckRedirect follows the redirect")
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equal(t, 1, hits, "the redirect target must have been contacted")
+	assert.Equal(t, 1, hits, "the redirect target is contacted when the guard is absent")
 }
 
-// Negative control for TimesOutOnSilentPeer: with Timeout 0 the same silent peer holds the call
-// well past the 200 ms the hardened client is cut off at, so that test measures the client
-// timeout and not, say, the server giving up.
-func TestGCPServiceAccount_UnhardenedClient_DoesNotTimeOutOnSilentPeer(t *testing.T) {
-	old := gcpHTTPTimeout
-	gcpHTTPTimeout = 200 * time.Millisecond
-	defer func() { gcpHTTPTimeout = old }()
-
+// Negative control for ..._TimesOutOnSilentPeer: a client without the timeout is still blocked
+// on the silent peer after the deadline the test sets. The wait is bounded (the request is
+// cancelled and the handler released before the test returns), so it cannot hang CI.
+func TestGCPServiceAccount_NoTimeout_HangsOnSilentPeer(t *testing.T) {
 	release := make(chan struct{})
 	fake := &gcpFakeIAM{listBody: func(http.ResponseWriter) { <-release }}
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
+	defer close(release)
 
-	c := unhardenedGCPIAMClient(t, srv.URL, func(hc *http.Client) { hc.Timeout = 0 })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.ListKeys(ctx, "projects/-/serviceAccounts/"+gcpTestRef)
+		_, err := gcpUnguardedListKeys(ctx, t, srv.URL, 0, func(*http.Client) {})
 		done <- err
 	}()
 
 	select {
 	case err := <-done:
-		close(release)
-		t.Fatalf("an unhardened client must still be waiting on a silent peer after 5x the hardened timeout, but returned: %v", err)
-	case <-time.After(time.Second):
+		t.Fatalf("a client without a timeout returned %v; it must still be waiting on the silent peer", err)
+	case <-time.After(1 * time.Second):
+		// still blocked well past the 200ms the guarded test's client is allowed
 	}
-	close(release)
-	cancel()
-	<-done
 }
