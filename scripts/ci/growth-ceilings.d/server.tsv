@@ -1,1 +1,1 @@
-server	78	3	baseline 2026-12-27 measured 78 files, 0 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+server	79	3	raised 78->79 (overload-shed-2): admission_readiness.go is thin package main startup wiring called from main.go (builds the replica id, picks the PostgreSQL presence cap and starts the limiter's readiness loop); moving it to a leaf package is a follow-up

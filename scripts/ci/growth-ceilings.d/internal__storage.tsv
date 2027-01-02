@@ -1,1 +1,1 @@
-internal/storage	49	16	baseline 2026-12-27 measured 49 files, 13 dependents; no file headroom (40 or more files: the packages the ratchet is for)
+internal/storage	51	16	raised 49->51 (overload-shed-2): migrate_replica_presence.go is an unexported migration step wired in factory.go and covered by the schema-epoch tripwire, so it must stay in package storage; replica_presence.go is a small gorm-only accessor kept beside its model and migration, a leaf-package split is a follow-up
